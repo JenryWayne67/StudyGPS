@@ -71,9 +71,8 @@ public:
     }
 
     // Plans each chain's sessions, merges them into one order, then places each
-    // in the earliest leftover hole that fits the planned length (session length,
-    // or a shorter last block when the user set an exact duration). Leftover too
-    // small for that length is skipped; once a chain cannot place, the rest waits.
+    // in the earliest leftover hole that fits the assigned session length.
+    // Leftover too small for that length is skipped; once a chain cannot place, the rest waits.
     std::vector<ScheduledSession> generateSchedule() {
         std::vector<ScheduledSession> schedule;
         unscheduledWarnings_.clear();
@@ -236,8 +235,9 @@ private:
         return a < b;
     }
 
-    // Cuts a stream into round(T/L) full sessions, or ceil(T/L) with a shorter last one when a
-    // duration is user-set; each task's pages are split by its minutes (integer maths, no drift).
+    // Cuts a stream into round(T/L) full sessions, or ceil(T/L) when a duration is
+    // user-set. Calendar blocks always use the assigned session length; pages are
+    // split by the task's minutes (integer maths, no drift).
     std::vector<PlannedSession> planStreamSessions(const std::vector<int>& stream, int sessionLength) const {
         long long total = 0;
         bool exact = false;
@@ -269,8 +269,7 @@ private:
 
         std::vector<PlannedSession> sessions(static_cast<size_t>(n));
         for (long long s = 0; s < n; ++s) {
-            sessions[static_cast<size_t>(s)].minutes =
-                exact ? static_cast<int>(bounds[s + 1] - bounds[s]) : sessionLength;
+            sessions[static_cast<size_t>(s)].minutes = sessionLength;
         }
 
         for (size_t k = 0; k < stream.size(); ++k) {

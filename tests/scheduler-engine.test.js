@@ -108,20 +108,40 @@ test("a PDF's sections are studied in page order and every page is covered", asy
     assert.equal(nextPage, 31, 'not every page was scheduled');
 });
 
-test('personal tasks use the assigned session length unless the user customized duration', async () => {
-    const personal = task({ title: 'Personal task', estimated_minutes: 50, minutes_customized: 0 });
+test('personal tasks use the assigned session length even if the task is 50 minutes', async () => {
+    const personal = task({ title: 'Personal task', estimated_minutes: 50, minutes_customized: 1 });
     const { sessions } = await schedule([personal], { ...PREFS, session_length: 60 });
     const blocks = distinctSessions(sessions);
     assert.equal(blocks.length, 1);
     assert.equal(blocks[0].end_minutes - blocks[0].start_minutes, 60);
 });
 
-test('a duration the user typed is kept exact (full sessions plus a shorter last one)', async () => {
+test('a typed duration still uses full session-length blocks', async () => {
     const t = task({ title: 'Essay', estimated_minutes: 75, minutes_customized: 1 });
     const { sessions } = await schedule([t]);
     const minutes = sessions.map((s) => s.end_minutes - s.start_minutes).sort((a, b) => b - a);
-    assert.deepEqual(minutes, [50, 25]);
+    assert.deepEqual(minutes, [50, 50]);
     assert.deepEqual(sessions.map((s) => `${s.part}/${s.total_parts}`).sort(), ['1/2', '2/2']);
+});
+
+test('an evening with a 5-minute break packs full hours until the daily target', async () => {
+    const prefs = {
+        ...PREFS,
+        preferred_start: '18:00',
+        preferred_end: '22:00',
+        session_length: 60,
+        break_length: 5,
+        max_daily_minutes: 180,
+        study_days: 'Monday'
+    };
+    const tasks = Array.from({ length: 6 }, (_, i) => task({ title: `Work ${i}`, estimated_minutes: 60 }));
+    const { sessions } = await schedule(tasks, prefs);
+    const monday = distinctSessions(sessions).filter((s) => s.day_index === 0)
+        .sort((a, b) => a.start_minutes - b.start_minutes);
+    assert.equal(monday.length, 3);
+    assert.deepEqual(monday.map((s) => s.end_minutes - s.start_minutes), [60, 60, 60]);
+    assert.equal(monday[1].start_minutes - monday[0].end_minutes, 5);
+    assert.equal(monday[2].start_minutes - monday[1].end_minutes, 5);
 });
 
 test('work due within 3 days goes before more important work due later', async () => {
