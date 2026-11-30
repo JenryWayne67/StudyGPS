@@ -108,6 +108,14 @@ test("a PDF's sections are studied in page order and every page is covered", asy
     assert.equal(nextPage, 31, 'not every page was scheduled');
 });
 
+test('personal tasks use the assigned session length unless the user customized duration', async () => {
+    const personal = task({ title: 'Personal task', estimated_minutes: 50, minutes_customized: 0 });
+    const { sessions } = await schedule([personal], { ...PREFS, session_length: 60 });
+    const blocks = distinctSessions(sessions);
+    assert.equal(blocks.length, 1);
+    assert.equal(blocks[0].end_minutes - blocks[0].start_minutes, 60);
+});
+
 test('a duration the user typed is kept exact (full sessions plus a shorter last one)', async () => {
     const t = task({ title: 'Essay', estimated_minutes: 75, minutes_customized: 1 });
     const { sessions } = await schedule([t]);

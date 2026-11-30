@@ -13,11 +13,13 @@ const { db, client } = require('../backend/lib/db');
 const engine = require('../backend/lib/runEngine');
 engine.runEngine = async (name, input) => {
   assert.equal(name, 'scheduler');
+  const config = input.split('\n').find(line => line.startsWith('CONFIG|'))?.split('|');
   const task = input.split('\n').find(line => line.startsWith('TASK|'))?.split('|');
   const slot = input.split('\n').find(line => line.startsWith('SLOT|'))?.split('|');
   if (!task || !slot) return '';
   const start = Number(slot[3]);
-  return `task_id=${task[1]} day_index=${slot[2]} day_label=${slot[1]} start_minutes=${start} end_minutes=${start + 50} start_page=-1 end_page=-1 part=1 total_parts=1\n`;
+  const session = Number(config?.[1]) || 50;
+  return `task_id=${task[1]} day_index=${slot[2]} day_label=${slot[1]} start_minutes=${start} end_minutes=${start + session} start_page=-1 end_page=-1 part=1 total_parts=1\n`;
 };
 const scheduleRoutes = require('../backend/routes/schedule');
 
@@ -91,4 +93,12 @@ test('changing available times moves a flexible future session', async () => {
   assert.deepEqual(rows.map(row => [row.date, row.start_time, row.end_time]), [['2026-11-30', '10:00', '10:50']]);
   const saved = await db.prepare(`SELECT day_schedule FROM user_preferences WHERE user_id = 1`).get();
   assert.equal(JSON.parse(saved.day_schedule).Monday.windows[0].start, '10:00');
+});
+
+test('changing session length rebuilds future unfixed blocks to the new duration', async () => {
+  const result = await generate({ ...settings, session_length: 60 });
+  assert.equal(result.status, 200);
+  const rows = await db.prepare(`SELECT start_time, end_time FROM schedules WHERE task_id = 2`).all();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].end_time, '10:00');
 });
