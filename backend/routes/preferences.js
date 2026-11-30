@@ -55,10 +55,31 @@ function parseDaySchedule(raw) {
     }
 }
 
+const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const VALID_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+function validateDaySchedule(schedule) {
+    if (!schedule || typeof schedule !== 'object' || Array.isArray(schedule)) return false;
+    return Object.entries(schedule).every(([day, entry]) => {
+        if (!DAY_NAMES.includes(day) || !entry || typeof entry !== 'object') return false;
+        if (entry.target_minutes !== undefined && (!Number.isInteger(Number(entry.target_minutes)) || Number(entry.target_minutes) < 0 || Number(entry.target_minutes) > 960)) return false;
+        const windows = entry.windows || (entry.start && entry.end ? [{ start: entry.start, end: entry.end }] : []);
+        if (!Array.isArray(windows) || windows.length > 4) return false;
+        const ranges = windows.map((w) => {
+            if (!w || !VALID_TIME.test(w.start) || !VALID_TIME.test(w.end) || w.start === w.end) return null;
+            const toMinutes = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+            const start = toMinutes(w.start), end = toMinutes(w.end);
+            return [start, end < start ? end + 1440 : end];
+        });
+        if (ranges.includes(null)) return false;
+        ranges.sort((a, b) => a[0] - b[0]);
+        return ranges.every((r, i) => i === 0 || r[0] >= ranges[i - 1][1]);
+    });
+}
+
 function shapeRow(row) {
     const merged = { ...DEFAULTS, ...(row || {}) };
     return {
-        study_days: merged.study_days || DEFAULTS.study_days,
+        study_days: merged.study_days ?? DEFAULTS.study_days,
         preferred_start: merged.preferred_start || DEFAULTS.preferred_start,
         preferred_end: merged.preferred_end || DEFAULTS.preferred_end,
         day_schedule: parseDaySchedule(merged.day_schedule),
@@ -124,6 +145,10 @@ router.put('/', async (req, res) => {
             email_notifications: body.email_notifications != null ? (body.email_notifications ? 1 : 0) : (current.email_notifications ? 1 : 0)
         };
 
+        if (!validateDaySchedule(next.day_schedule)) {
+            return res.status(400).json({ success: false, error: 'Check each day’s available times and study target.' });
+        }
+
         const daySchedJson = JSON.stringify(next.day_schedule || {});
 
         if (existing) {
@@ -176,3 +201,4 @@ router.put('/timezone', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.validateDaySchedule = validateDaySchedule;

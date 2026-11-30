@@ -158,6 +158,7 @@ router.get('/', async (req, res) => {
                 s.material_id,
                 s.course_id,
                 c.name AS course_name,
+                c.icon AS course_icon,
                 m.filename AS material_name,
                 s.attachment_id,
                 a.filename AS attachment_name
@@ -311,6 +312,7 @@ router.get('/:id', async (req, res) => {
                 s.material_id,
                 s.course_id,
                 c.name AS course_name,
+                c.icon AS course_icon,
                 m.filename AS material_name,
                 c.user_id AS owner_user_id
             FROM tasks t

@@ -63,6 +63,7 @@ CREATE TABLE courses (
     user_id INTEGER NOT NULL,
     name TEXT NOT NULL,
     color TEXT,
+    icon TEXT DEFAULT '📘',
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 
@@ -144,6 +145,7 @@ CREATE TABLE schedules (
     reminder_sent INTEGER DEFAULT 0, -- dedup flag for the email-reminder background check in server.js
     completed INTEGER DEFAULT 0, -- 1 once this scheduled session was finished (Complete Session / ticking its section on Tasks)
     completed_at TEXT,
+    fixed INTEGER DEFAULT 0,
     FOREIGN KEY (task_id) REFERENCES tasks(id)
 );
 

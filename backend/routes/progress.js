@@ -59,7 +59,7 @@ async function getTasksForReport(userId) {
 // below is enumeration/defaulting, not progress math, so it doesn't
 // belong inside the C++ engine.
 async function getAllCourses(userId) {
-    return db.prepare(`SELECT id, name FROM courses WHERE user_id = ? ORDER BY id ASC`).all(userId);
+    return db.prepare(`SELECT id, name, icon FROM courses WHERE user_id = ? ORDER BY id ASC`).all(userId);
 }
 
 // Guarantees every one of the user's real courses appears in the
@@ -67,7 +67,7 @@ async function getAllCourses(userId) {
 // get an honest 0/0 (0%) entry instead of being silently absent.
 function mergeAllCourses(allCourses, courseProgress) {
     const byName = new Map(courseProgress.map((c) => [c.name, c]));
-    return allCourses.map((c) => byName.get(c.name) || { total: 0, completed: 0, percentage: 0, name: c.name });
+    return allCourses.map((c) => ({ ...(byName.get(c.name) || { total: 0, completed: 0, percentage: 0, name: c.name }), icon: c.icon }));
 }
 
 // Run cpp_engine/progressReport.exe: pipe TASK lines in (pipe-delimited,
@@ -146,7 +146,7 @@ router.get('/', async (req, res) => {
                     study_minutes: 0,
                     schedule_adherence: 0
                 },
-                courses: allCourses.map((c) => ({ total: 0, completed: 0, percentage: 0, name: c.name }))
+                courses: allCourses.map((c) => ({ total: 0, completed: 0, percentage: 0, name: c.name, icon: c.icon }))
             });
         }
 

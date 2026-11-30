@@ -32,6 +32,7 @@ struct TimeSlot {
     int dayIndex;           // days from today
     int startMinutes;       // minutes since midnight
     int endMinutes;
+    int dailyTarget;
 };
 
 struct SchedulerConfig {
@@ -80,10 +81,14 @@ public:
             unscheduledWarnings_.push_back("Session length must be greater than 0 - nothing was scheduled");
             return schedule;
         }
-        if (sessionLength > config_.maxDailyMinutes) {
+        int largestDailyTarget = 0;
+        for (const TimeSlot& slot : availableSlots_) {
+            largestDailyTarget = std::max(largestDailyTarget, slot.dailyTarget);
+        }
+        if (sessionLength > largestDailyTarget && !availableSlots_.empty()) {
             unscheduledWarnings_.push_back(
-                "Session length (" + std::to_string(sessionLength) + " min) is longer than the daily study limit (" +
-                std::to_string(config_.maxDailyMinutes) + " min) - no session can be scheduled");
+                "Session length (" + std::to_string(sessionLength) + " min) is longer than every daily study target (up to " +
+                std::to_string(largestDailyTarget) + " min) - full sessions cannot be scheduled");
         }
 
         std::vector<std::vector<int>> streams = buildStreams();
@@ -401,7 +406,7 @@ private:
             auto it = dailyUsedMinutes.find(slot.dayIndex);
             if (it != dailyUsedMinutes.end()) usedToday = it->second;
 
-            if (usedToday + neededMinutes > config_.maxDailyMinutes) continue;
+            if (usedToday + neededMinutes > slot.dailyTarget) continue;
             if (slot.endMinutes - slot.startMinutes >= neededMinutes) return i;
         }
         return -1;
@@ -514,6 +519,7 @@ int main() {
                 slot.dayIndex = std::stoi(fields[2]);
                 slot.startMinutes = std::stoi(fields[3]);
                 slot.endMinutes = std::stoi(fields[4]);
+                slot.dailyTarget = fields.size() >= 6 ? std::stoi(fields[5]) : config.maxDailyMinutes;
                 slots.push_back(slot);
             }
         } catch (const std::exception&) {

@@ -285,7 +285,7 @@
         courseList.innerHTML = courses.map((c, i) => `
           <div class="space-y-1.5">
             <div class="flex items-center justify-between text-xs font-bold">
-              <span class="text-slate-800">${escapeHtml(c.name)}</span>
+              <span class="text-slate-800">${escapeHtml(c.icon || '📘')} ${escapeHtml(c.name)}</span>
               <span class="${courseTextColors[i % courseTextColors.length]}">${c.percentage}%</span>
             </div>
             <div class="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
@@ -349,7 +349,8 @@
         if (!week.courses.length) courseBox.append('No study time logged this week.');
         for (const course of week.courses) {
           const line = document.createElement('p');
-          line.textContent = `${course.name}: ${course.studied_minutes} minutes`;
+          const icon = courses.find(c => c.name === course.name)?.icon || '📘';
+          line.textContent = `${icon} ${course.name}: ${course.studied_minutes} minutes`;
           courseBox.appendChild(line);
         }
       };

@@ -91,6 +91,18 @@ test('per-day hours override the default window', () => {
     }
 });
 
+test('multiple availability windows keep one daily study target', () => {
+    const { slots } = buildSlotsAndDateMap(
+        prefs({ study_days: 'Monday', day_schedule: { Monday: {
+            windows: [{ start: '09:00', end: '11:00' }, { start: '14:00', end: '17:00' }], target_minutes: 90
+        } } }),
+        { today: MONDAY, nowMinutes: 0 }
+    );
+    const monday = slots.filter(s => s.dayIndex === 0);
+    assert.deepEqual(monday.map(s => [s.startMinutes, s.endMinutes]), [[at('09:00'), at('11:00')], [at('14:00'), at('17:00')]]);
+    assert.ok(monday.every(s => s.dailyTarget === 90));
+});
+
 test('an overnight window stays on its own day, counting on past 24:00', () => {
     const { slots } = buildSlotsAndDateMap(
         prefs({ study_days: 'Monday', preferred_start: '20:30', preferred_end: '02:00' }),
