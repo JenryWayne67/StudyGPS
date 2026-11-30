@@ -91,7 +91,7 @@ router.post('/', async (req, res) => {
 
         const sectionInfo = await db.prepare(`
             INSERT INTO sections (course_id, title, start_page, end_page, estimated_minutes, difficulty, material_id, minutes_customized)
-            VALUES (?, ?, NULL, NULL, ?, 1, NULL, 1)
+            VALUES (?, ?, NULL, NULL, ?, 1, NULL, 0)
         `).run(courseId, title, estimatedMinutes);
 
         const taskInfo = await db.prepare(`
