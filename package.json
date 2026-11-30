@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node server.js",
     "build": "g++ -std=c++17 -O2 -o cpp_engine/sectionTaskManager.exe cpp_engine/sectionTaskManager.cpp && g++ -std=c++17 -O2 -o cpp_engine/scheduler.exe cpp_engine/scheduler.cpp && g++ -std=c++17 -O2 -o cpp_engine/studyTracker.exe cpp_engine/studyTracker.cpp && g++ -std=c++17 -O2 -o cpp_engine/progressReport.exe cpp_engine/progressReport.cpp",
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test \"tests/*.test.js\""
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",

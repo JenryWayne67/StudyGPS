@@ -44,4 +44,12 @@ function runEngine(name, input, { maxBuffer = 32 * 1024 * 1024, timeout = DEFAUL
     });
 }
 
-module.exports = { runEngine };
+// The engines read one record per line with fields split on "|". A "|" or a
+// line break inside text (a PDF heading like "Part 1 | Basics") would shift
+// every field after it, and the engine silently skipped that task - so it
+// never got scheduled. Text fields pass through this first.
+function engineField(value) {
+    return String(value == null ? '' : value).replace(/\s*[|\r\n]+\s*/g, ' ').trim();
+}
+
+module.exports = { runEngine, engineField };
