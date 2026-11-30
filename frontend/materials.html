@@ -431,7 +431,7 @@
         // Populate select dropdown
         select.innerHTML = courses.map(c => `
           <option value="${c.id}" ${String(c.id) === String(currentVal) ? 'selected' : ''}>
-            📘 ${c.name}
+            📘 ${escapeHtml(c.name)}
           </option>
         `).join('');
 
@@ -454,7 +454,7 @@
                 }"
               >
                 <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color:${c.color || '#94a3b8'}"></span>
-                <span>${c.name}</span>
+                <span>${escapeHtml(c.name)}</span>
               </button>
               <button
                 type="button"
@@ -642,8 +642,8 @@
               <div class="flex items-center gap-3">
                 <span class="text-xl">📄</span>
                 <div>
-                  <h4 class="text-xs font-bold text-slate-800">${mat.filename}</h4>
-                  <p class="text-[11px] text-slate-400 font-medium">${sizeLabel}${sizeLabel ? ' • ' : ''}${pageLabel} • ${mat.status}</p>
+                  <h4 class="text-xs font-bold text-slate-800">${escapeHtml(mat.filename)}</h4>
+                  <p class="text-[11px] text-slate-400 font-medium">${sizeLabel}${sizeLabel ? ' • ' : ''}${pageLabel} • ${escapeHtml(mat.status)}</p>
                 </div>
               </div>
               <div class="flex items-center gap-3">
@@ -651,7 +651,7 @@
                   Deadline
                   <input
                     type="date"
-                    value="${mat.deadline || ''}"
+                    value="${escapeHtml(mat.deadline || '')}"
                     onchange="updateMaterialDeadline(${mat.id}, this.value)"
                     class="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
@@ -666,7 +666,7 @@
 
       } catch (error) {
         console.error('Failed to load materials:', error);
-        container.innerHTML = `<div class="p-4 text-xs font-semibold text-red-600">Failed to load materials: ${error.message}</div>`;
+        container.innerHTML = `<div class="p-4 text-xs font-semibold text-red-600">Failed to load materials: ${escapeHtml(error.message)}</div>`;
       }
     }
 
@@ -691,7 +691,7 @@
       secContainer.innerHTML = sections.map(sec => `
         <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
           <div class="flex items-center justify-between">
-            <h5 class="text-xs font-bold text-slate-800">${sec.title}</h5>
+            <h5 class="text-xs font-bold text-slate-800">${escapeHtml(sec.title)}</h5>
             <label class="flex items-center gap-1 text-[10px] font-bold text-slate-600" title="How hard this section is - used to prioritize it in your schedule">
               Diff
               <select

@@ -33,6 +33,23 @@
       Continue with Google
     </a>
 
+    <!-- Why a Google sign-in was turned away (?error= from /api/auth/google/callback) -->
+    <p id="authError" class="hidden mt-8 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-600 text-center"></p>
+    <script>
+      (function () {
+        var messages = {
+          linked_elsewhere: 'This email is already used by a different Google account. Sign in with that Google account instead.',
+          unverified_email: 'Google hasn’t verified this email address yet, so it can’t be used to sign in.',
+          google_failed: 'Google sign-in didn’t complete. Please try again.'
+        };
+        var code = new URLSearchParams(location.search).get('error');
+        if (!code) return;
+        var el = document.getElementById('authError');
+        el.textContent = messages[code] || messages.google_failed;
+        el.classList.remove('hidden');
+      })();
+    </script>
+
     <div class="mt-8 pt-6 border-t border-slate-100">
       <p class="text-xs text-slate-400 font-medium text-center">Welcome back! Ready to map your study journey?</p>
     </div>

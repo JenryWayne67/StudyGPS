@@ -14,6 +14,16 @@
 // after and wins if it disagrees - e.g. a different device already
 // changed it).
 
+// Every page loads this file, so the HTML escaper they share lives here too.
+// Wrap any text a user or an uploaded PDF supplied (course names, section
+// titles, filenames, error messages) before putting it into innerHTML, so it
+// shows as text instead of running as markup or script.
+function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
+}
+
 (function () {
     const STORAGE_KEY = 'studygps_dark_mode';
 

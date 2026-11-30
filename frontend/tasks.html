@@ -703,7 +703,7 @@
       const current = courseSelect.value || 'All';
       courseSelect.innerHTML = `
         <option value="All">All Courses</option>
-        ${coursesCache.map(c => `<option value="${c.id}" ${String(c.id) === String(current) ? 'selected' : ''}>${c.name}</option>`).join('')}
+        ${coursesCache.map(c => `<option value="${c.id}" ${String(c.id) === String(current) ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
       `;
     }
 
@@ -1062,7 +1062,7 @@
             <div class="flex items-start gap-2.5 px-3 py-2">
               <input type="checkbox" class="mt-0.5 w-4 h-4 accent-emerald-600 cursor-pointer" ${isItemDone(t) ? 'checked' : ''} onchange="toggleSectionComplete(${t.id}, this.checked, ${t.schedule_id ?? 'null'})" title="Mark this session complete">
               <button type="button" onclick="showFullscreenPage(${t.material_id || 'null'}, ${t.session_start_page ?? t.start_page ?? 'null'})" title="${t.material_id ? 'Open the PDF at this section' : ''}" class="min-w-0 text-left ${t.material_id ? 'hover:text-blue-600' : 'cursor-default'}">
-                <span class="block text-xs font-semibold ${isItemDone(t) ? 'line-through text-slate-400' : 'text-slate-800'}">${t.title}</span>
+                <span class="block text-xs font-semibold ${isItemDone(t) ? 'line-through text-slate-400' : 'text-slate-800'}">${escapeHtml(t.title)}</span>
                 <span class="block text-[11px] text-slate-400 font-medium">${sectionDetail(t)}</span>
               </button>
             </div>
@@ -1196,12 +1196,12 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="space-y-1">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <h3 class="text-sm font-bold text-slate-900 ${isDone ? 'line-through text-slate-400' : ''}">${cardTitle(task)}</h3>
+                  <h3 class="text-sm font-bold text-slate-900 ${isDone ? 'line-through text-slate-400' : ''}">${escapeHtml(cardTitle(task))}</h3>
                   ${isCurrentActive ? '<span class="text-[10px] font-bold bg-blue-600 text-white px-2.5 py-0.5 rounded-full flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-white"></span> Focus Session Active</span>' : ''}
                 </div>
-                <p class="text-xs text-slate-600 font-medium">${task.course_name}${task.material_name ? ` <span class="text-slate-400 font-normal">· ${task.title}</span>` : ''}</p>
+                <p class="text-xs text-slate-600 font-medium">${escapeHtml(task.course_name)}${task.material_name ? ` <span class="text-slate-400 font-normal">· ${escapeHtml(task.title)}</span>` : ''}</p>
                 <div class="flex items-center gap-3 text-[11px] text-slate-400 font-medium">
-                  <span>${task.attachment_name ? `📎 ${task.attachment_name}` : task.pages}</span>
+                  <span>${task.attachment_name ? `📎 ${escapeHtml(task.attachment_name)}` : task.pages}</span>
                   <span>•</span>
                   ${task.session_start_time && task.session_end_time ? `
                     <span>${formatClock(task.session_start_time)} – ${formatClock(task.session_end_time)} (${task.session_minutes} min)</span>
@@ -1263,10 +1263,10 @@
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="space-y-1 min-w-0">
                 <div class="flex items-center gap-2 flex-wrap">
-                  <h3 class="text-sm font-bold text-slate-900 ${allDone ? 'line-through text-slate-400' : ''}">${cardTitle(first, items)}</h3>
+                  <h3 class="text-sm font-bold text-slate-900 ${allDone ? 'line-through text-slate-400' : ''}">${escapeHtml(cardTitle(first, items))}</h3>
                   ${isCurrentActive ? '<span class="text-[10px] font-bold bg-blue-600 text-white px-2.5 py-0.5 rounded-full flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-white"></span> Focus Session Active</span>' : ''}
                 </div>
-                <p class="text-xs text-slate-600 font-medium">${first.course_name}</p>
+                <p class="text-xs text-slate-600 font-medium">${escapeHtml(first.course_name)}</p>
                 <div class="flex items-center gap-3 text-[11px] text-slate-400 font-medium flex-wrap">
                   ${pages ? `<span>${pages}</span><span>•</span>` : ''}
                   <span>${formatClock(first.session_start_time)} – ${formatClock(first.session_end_time)} (${first.session_minutes} min)</span>
@@ -1306,7 +1306,7 @@
                   <label class="flex items-start gap-2.5 min-w-0 cursor-pointer">
                     <input type="checkbox" class="mt-0.5 w-4 h-4 accent-emerald-600 cursor-pointer" ${isItemDone(t) ? 'checked' : ''} onchange="toggleSectionComplete(${t.id}, this.checked, ${t.schedule_id ?? 'null'})" title="Mark this session complete">
                     <span class="min-w-0">
-                      <span class="block text-xs font-semibold ${isItemDone(t) ? 'line-through text-slate-400' : 'text-slate-800'}">${t.title}</span>
+                      <span class="block text-xs font-semibold ${isItemDone(t) ? 'line-through text-slate-400' : 'text-slate-800'}">${escapeHtml(t.title)}</span>
                       <span class="block text-[11px] text-slate-400 font-medium">${sectionDetail(t)}</span>
                     </span>
                   </label>

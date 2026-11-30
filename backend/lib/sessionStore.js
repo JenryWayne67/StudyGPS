@@ -115,6 +115,22 @@ class TursoSessionStore extends Store {
         return this.set(sid, session, callback);
     }
 
+    // Sign a user out everywhere: drop every session logged in as userId.
+    async destroyForUser(userId) {
+        for (const [sid, entry] of this.cache) {
+            try {
+                const sess = JSON.parse(entry.json);
+                if (sess.passport && sess.passport.user === userId) this.cache.delete(sid);
+            } catch (_) {
+                this.cache.delete(sid);
+            }
+        }
+        await this.client.execute({
+            sql: `DELETE FROM sessions WHERE json_extract(sess, '$.passport.user') = ?`,
+            args: [userId]
+        });
+    }
+
     async destroy(sid, callback) {
         try {
             this.cache.delete(sid);

@@ -32,10 +32,9 @@ const scheduleRoutes = require('./backend/routes/schedule');
 const progressRoutes = require('./backend/routes/progress');
 const accountRoutes = require('./backend/routes/account');
 const notificationRoutes = require('./backend/routes/notifications');
-const { upsertGoogleUser } = require('./backend/lib/users');
+const { upsertGoogleUser, AccountLinkError } = require('./backend/lib/users');
 const { sendMail } = require('./backend/lib/mailer');
-console.log('MATERIAL ROUTES TYPE:', typeof materialRoutes);
-console.log('MATERIAL ROUTES:', materialRoutes);
+const { escapeHtml } = require('./backend/lib/escapeHtml');
 
 const frontendPath = path.join(__dirname, 'frontend');
 
@@ -226,6 +225,8 @@ if (!process.env.SESSION_SECRET) {
   );
 }
 
+const sessionStore = new TursoSessionStore(client);
+
 app.use(
   session({
     secret: process.env.SESSION_SECRET || 'studygps_insecure_default_secret_change_me',
@@ -245,7 +246,7 @@ app.use(
     // default in-memory store, so a session survives a server restart -
     // otherwise the long cookie maxAge below wouldn't matter; the session
     // would still vanish the moment the process restarted.
-    store: new TursoSessionStore(client),
+    store: sessionStore,
     cookie: {
       secure: 'auto',
       sameSite: 'lax',
@@ -297,13 +298,23 @@ if (GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET) {
         // Turn the Google profile into (or match it to) a real row in
         // the `users` table - this is what actually makes login "real"
         // instead of just holding the OAuth profile in the cookie.
-        upsertGoogleUser(db, {
-          googleId: profile.id,
-          name: profile.displayName || 'Google User',
-          email: (profile.emails && profile.emails[0] && profile.emails[0].value) || null
-        })
+        const primaryEmail = profile.emails && profile.emails[0];
+        upsertGoogleUser(
+          db,
+          {
+            googleId: profile.id,
+            name: profile.displayName || 'Google User',
+            email: (primaryEmail && primaryEmail.value) || null,
+            emailVerified:
+              (profile._json && profile._json.email_verified === true) ||
+              (primaryEmail && primaryEmail.verified === true)
+          },
+          { onPasswordRemoved: (userId) => sessionStore.destroyForUser(userId) }
+        )
           .then((dbUser) => done(null, dbUser))
-          .catch((err) => done(err));
+          // Not a server error - the user just can't sign in this way;
+          // the callback route sends them back to the login page with why.
+          .catch((err) => (err instanceof AccountLinkError ? done(null, false, { code: err.code }) : done(err)));
       }
     )
   );
@@ -491,7 +502,7 @@ async function checkAndSendScheduleReminders() {
         to: session.email,
         subject: `StudyGPS reminder: "${title}" starts at ${formatClock12(session.start_time)}`,
         text: `Hi ${session.user_name || 'there'},\n\nYour study session "${title}" (${session.course_name}) is scheduled from ${formatClock12(session.start_time)} to ${formatClock12(session.end_time)} today.\n\nGood luck!\n- StudyGPS`,
-        html: `<p>Hi ${session.user_name || 'there'},</p><p>Your study session <strong>${title}</strong> (${session.course_name}) is scheduled from ${formatClock12(session.start_time)} to ${formatClock12(session.end_time)} today.</p><p>Good luck!<br>- StudyGPS</p>`
+        html: `<p>Hi ${escapeHtml(session.user_name || 'there')},</p><p>Your study session <strong>${escapeHtml(title)}</strong> (${escapeHtml(session.course_name)}) is scheduled from ${formatClock12(session.start_time)} to ${formatClock12(session.end_time)} today.</p><p>Good luck!<br>- StudyGPS</p>`
       });
 
       if (result.sent) {

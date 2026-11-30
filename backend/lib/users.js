@@ -11,24 +11,51 @@
 
 const { forgetCachedUser } = require('./userCache');
 
-async function upsertGoogleUser(db, { googleId, name, email }) {
-    let user = await db.prepare(`SELECT * FROM users WHERE google_id = ?`).get(googleId);
-
-    // Fall back to matching by email in case this user already exists
-    // (e.g. seeded manually) without a google_id attached yet.
-    if (!user && email) {
-        user = await db.prepare(`SELECT * FROM users WHERE email = ?`).get(email);
+// A Google sign-in that can't be attached to the account holding its email.
+// `code` goes into the login page's ?error= so it can say why.
+class AccountLinkError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.code = code;
     }
+}
 
-    if (user) {
-        // Link the google_id (in case this was an email/password account
-        // signing in with Google for the first time), but never overwrite
-        // a name the person has already set - Google's displayName isn't
-        // more authoritative than a name they typed into the interview.
-        await db.prepare(`UPDATE users SET google_id = ? WHERE id = ?`)
-            .run(googleId, user.id);
-        forgetCachedUser(user.id);
-        return db.prepare(`SELECT * FROM users WHERE id = ?`).get(user.id);
+// Returns the user row. `onPasswordRemoved(userId)` is called when a Google
+// sign-in takes over an email/password account (see below), so the caller
+// can sign out every session that account already had.
+async function upsertGoogleUser(db, { googleId, name, email, emailVerified }, { onPasswordRemoved } = {}) {
+    const byGoogleId = await db.prepare(`SELECT * FROM users WHERE google_id = ?`).get(googleId);
+    if (byGoogleId) return byGoogleId;
+
+    const byEmail = email
+        ? await db.prepare(`SELECT * FROM users WHERE email = ?`).get(email)
+        : null;
+
+    if (byEmail) {
+        // Attaching this Google login to an existing row hands that row's data
+        // to whoever controls the Google account, so only do it when Google
+        // has confirmed they own the email, and never steal it from another
+        // Google account.
+        if (!emailVerified) {
+            throw new AccountLinkError('unverified_email', 'Google has not verified this email address.');
+        }
+        if (byEmail.google_id) {
+            throw new AccountLinkError('linked_elsewhere', 'This email already belongs to a different Google account.');
+        }
+
+        // Signing up with a password never checks that the person owns the
+        // email, so anyone could have created this account in advance with
+        // someone else's address and a password they know. The Google owner
+        // has now proven the email is theirs: the account becomes Google-only
+        // and that password stops working, along with every session it had.
+        // (Never overwrite a name the person already set - Google's
+        // displayName isn't more authoritative than one typed into the interview.)
+        const hadPassword = !!byEmail.password_hash;
+        await db.prepare(`UPDATE users SET google_id = ?, password_hash = NULL WHERE id = ?`)
+            .run(googleId, byEmail.id);
+        forgetCachedUser(byEmail.id);
+        if (hadPassword && onPasswordRemoved) await onPasswordRemoved(byEmail.id);
+        return db.prepare(`SELECT * FROM users WHERE id = ?`).get(byEmail.id);
     }
 
     const info = await db.prepare(`
@@ -87,6 +114,7 @@ async function updateUserName(db, userId, name) {
 }
 
 module.exports = {
+    AccountLinkError,
     upsertGoogleUser,
     findUserByEmail,
     findUserById,

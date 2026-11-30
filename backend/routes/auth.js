@@ -12,6 +12,13 @@ const router = express.Router();
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
 
+// The shared demo account is only for trying the app on a machine with no
+// Google credentials. Where Google login is set up (the live site), or when
+// NODE_ENV is production, /dev-login doesn't exist - otherwise anyone could
+// sign into the same demo account and upload into the real database.
+const DEV_LOGIN_ENABLED =
+  (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) && process.env.NODE_ENV !== 'production';
+
 const ensureGoogleConfigured = (req, res, next) => {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
     // If not configured yet, provide helpful message or dev preview demo login
@@ -30,9 +37,9 @@ const ensureGoogleConfigured = (req, res, next) => {
             To use Google Login, please set <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> in the project settings or <code>.env</code>.
           </p>
           <div class="pt-2 flex flex-col gap-2">
-            <a href="/api/auth/dev-login" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2.5 px-4 rounded-xl transition">
+            ${DEV_LOGIN_ENABLED ? `<a href="/api/auth/dev-login" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2.5 px-4 rounded-xl transition">
               Continue with Demo Student Account &rarr;
-            </a>
+            </a>` : ''}
             <a href="/index.html" class="text-xs text-slate-500 hover:underline">
               Back to Login
             </a>
@@ -49,11 +56,15 @@ const ensureGoogleConfigured = (req, res, next) => {
 // Still goes through the same users-table upsert as real Google login, so
 // it produces a real, persisted user - not just a session-only fake.
 router.get('/dev-login', async (req, res) => {
+  if (!DEV_LOGIN_ENABLED) {
+    return res.status(404).json({ error: 'Not found.' });
+  }
   try {
     const dbUser = await upsertGoogleUser(db, {
       googleId: 'google-demo-101',
       name: 'Alex Morgan',
-      email: 'alex.morgan@university.edu'
+      email: 'alex.morgan@university.edu',
+      emailVerified: true
     });
 
     const needsInterview = !(await hasCompletedOnboarding(db, dbUser.id));
@@ -153,17 +164,29 @@ router.get('/google', ensureGoogleConfigured, passport.authenticate('google', {
 }));
 
 // Google Callback Route
-router.get('/google/callback',
-  ensureGoogleConfigured,
-  passport.authenticate('google', { failureRedirect: '/index.html' }),
-  async (req, res) => {
-    // First-time sign-ins (no user_preferences row yet) go through the
-    // interview so we can capture their name/study preferences before the
-    // scheduler needs them; returning users skip straight to the dashboard.
-    const needsInterview = !(await hasCompletedOnboarding(db, req.user.id));
-    res.redirect(needsInterview ? '/interview.html' : '/dashboard.html');
-  }
-);
+router.get('/google/callback', ensureGoogleConfigured, (req, res, next) => {
+  passport.authenticate('google', (err, user, info) => {
+    if (err) return next(err);
+    if (!user) {
+      // e.g. the email belongs to a different Google account (see
+      // upsertGoogleUser) - the login page shows a message for this code.
+      const code = (info && info.code) || 'google_failed';
+      return res.redirect(`/index.html?error=${encodeURIComponent(code)}`);
+    }
+    req.login(user, async (loginErr) => {
+      if (loginErr) return next(loginErr);
+      try {
+        // First-time sign-ins (no user_preferences row yet) go through the
+        // interview so we can capture their name/study preferences before the
+        // scheduler needs them; returning users skip straight to the dashboard.
+        const needsInterview = !(await hasCompletedOnboarding(db, user.id));
+        res.redirect(needsInterview ? '/interview.html' : '/dashboard.html');
+      } catch (e) {
+        next(e);
+      }
+    });
+  })(req, res, next);
+});
 
 // Update the logged-in user's display name (used by the interview page,
 // which lets a person confirm/edit the name pulled from Google or typed
