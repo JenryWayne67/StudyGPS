@@ -64,7 +64,7 @@ router.get('/', async (req, res) => {
         });
     } catch (error) {
         console.error('Get timer error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -119,7 +119,7 @@ router.put('/', async (req, res) => {
         res.json({ success: true });
     } catch (error) {
         console.error('Save timer error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -133,7 +133,7 @@ router.delete('/', async (req, res) => {
         res.json({ success: true });
     } catch (error) {
         console.error('Clear timer error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 

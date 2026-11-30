@@ -208,6 +208,24 @@ function escapeHtml(value) {
         }
     }
 
+    // Email reminders are sent by the server, whose clock isn't the user's -
+    // tell it this browser's time zone whenever it differs from the saved one.
+    function syncTimeZone(savedTimeZone) {
+        let tz;
+        try {
+            tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        } catch (err) {
+            return;
+        }
+        if (!tz || tz === savedTimeZone) return;
+        fetch('/api/preferences/timezone', {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ timezone: tz })
+        }).catch(() => {});
+    }
+
     async function fetchServerPreference() {
         try {
             const res = await fetch('/api/preferences', { credentials: 'same-origin' });
@@ -217,6 +235,7 @@ function escapeHtml(value) {
             applyTheme(isDark);
             persistLocally(isDark);
             updateToggleIcon();
+            syncTimeZone(data.timezone);
         } catch (err) {
             // Offline / server not reachable - keep whatever's already applied.
         }
@@ -275,3 +294,14 @@ function escapeHtml(value) {
     // chart library that needs re-rendering with new colors).
     window.StudyGPSTheme = { toggle: toggleTheme, isDark: isDarkNow };
 })();
+
+// Logout links: the server only logs out on a POST (a plain link would let
+// any other site log people out), so a click on one sends that POST instead.
+document.addEventListener('click', (event) => {
+    const link = event.target.closest && event.target.closest('a[href="/api/auth/logout"]');
+    if (!link) return;
+    event.preventDefault();
+    fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+        .catch(() => {})
+        .then(() => { window.location.href = '/index.html'; });
+});

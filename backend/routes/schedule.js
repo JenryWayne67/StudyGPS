@@ -9,12 +9,21 @@
 // and stores what comes back. No scheduling math happens in JS.
 
 const express = require('express');
-const path = require('path');
-const { execFileSync } = require('child_process');
+const { runEngine } = require('../lib/runEngine');
 const { requireAuth } = require('../middleware/requireAuth');
+const { rateLimit } = require('../lib/rateLimit');
 const { db } = require('../lib/db');
 
 const router = express.Router();
+
+// Each generation runs the C++ scheduler; plenty for normal use, but stops
+// one account from keeping the engine busy for everyone else.
+const generateLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    max: 30,
+    keyPrefix: 'schedule-generate',
+    message: 'The schedule was regenerated many times just now. Please wait a few minutes.'
+});
 
 router.use(requireAuth);
 
@@ -277,9 +286,7 @@ function daysUntil(deadline, today) {
 // Run cpp_engine/scheduler.exe: pipe CONFIG/TASK/SLOT lines in, read
 // scheduled sessions (key=value) back out - same Node<->C++ boundary
 // convention as runSectionTaskManager() in materials.js.
-function runScheduler({ preferences, tasks, slots, today }) {
-    const exePath = path.join(__dirname, '../../cpp_engine/scheduler.exe');
-
+async function runScheduler({ preferences, tasks, slots, today }) {
     const lines = [];
     lines.push(['CONFIG', preferences.session_length, preferences.break_length, preferences.max_daily_minutes].join('|'));
 
@@ -315,7 +322,7 @@ function runScheduler({ preferences, tasks, slots, today }) {
     }
 
     const input = lines.join('\n') + '\n';
-    const stdout = execFileSync(exePath, [], { input, encoding: 'utf8' });
+    const stdout = await runEngine('scheduler', input);
 
     const sessions = [];
     const warnings = [];
@@ -351,7 +358,7 @@ function runScheduler({ preferences, tasks, slots, today }) {
 // study-time preferences. Idempotent: only replaces THIS user's own
 // schedule rows.
 // ==========================================
-router.post('/generate', async (req, res) => {
+router.post('/generate', generateLimiter, async (req, res) => {
     try {
         const userId = req.user.id;
         const [preferences, tasks] = await Promise.all([getPreferences(userId), getPendingTasks(userId)]);
@@ -362,7 +369,7 @@ router.post('/generate', async (req, res) => {
             return res.json({ success: true, message: 'No pending tasks to schedule.', schedule: [], warnings: [] });
         }
 
-        const { sessions, warnings } = runScheduler({ preferences, tasks, slots, today: clock.today });
+        const { sessions, warnings } = await runScheduler({ preferences, tasks, slots, today: clock.today });
 
         const replace = db.transaction(async (tx) => {
             // Clear only this user's existing schedule rows before
@@ -409,7 +416,7 @@ router.post('/generate', async (req, res) => {
         });
     } catch (error) {
         console.error('Generate schedule error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -450,7 +457,7 @@ router.get('/', async (req, res) => {
         res.json({ success: true, schedule: rows });
     } catch (error) {
         console.error('Get schedule error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -524,7 +531,7 @@ router.post('/swap', async (req, res) => {
         });
     } catch (error) {
         console.error('Swap sessions error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -587,7 +594,7 @@ router.put('/:id', async (req, res) => {
         });
     } catch (error) {
         console.error('Update schedule entry error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 

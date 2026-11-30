@@ -84,7 +84,8 @@ async function sendMail({ to, subject, text, html }) {
         return { sent: true };
     } catch (err) {
         console.error('Failed to send email:', err.message);
-        return { sent: false, reason: err.message };
+        // The SMTP error (server names, auth details) stays in the log above.
+        return { sent: false, reason: 'The email server could not send this message. Please try again later.' };
     }
 }
 

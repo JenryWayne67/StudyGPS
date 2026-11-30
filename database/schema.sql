@@ -49,6 +49,7 @@ CREATE TABLE user_preferences (
     max_daily_minutes INTEGER DEFAULT 120,
     dark_mode INTEGER DEFAULT 0,
     email_notifications INTEGER DEFAULT 0, -- opt-in reminder emails for upcoming study sessions
+    timezone TEXT, -- the browser's IANA time zone ("Asia/Yangon"), for reminder times
     FOREIGN KEY (user_id) REFERENCES users(id)
 );
 

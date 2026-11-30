@@ -117,7 +117,7 @@ router.post('/', async (req, res) => {
         });
     } catch (error) {
         console.error('Create custom task error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -261,7 +261,7 @@ router.get('/', async (req, res) => {
         res.json({ success: true, tasks: shaped });
     } catch (error) {
         console.error('List tasks error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -340,7 +340,7 @@ router.get('/:id', async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });
@@ -451,7 +451,7 @@ router.put('/:id', async (req, res) => {
         });
     } catch (error) {
         console.error('Update task error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -511,7 +511,7 @@ router.patch('/:id/complete', async (req, res) => {
         res.json({ success: true, task: { id: taskId, status } });
     } catch (error) {
         console.error('Complete task error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -551,7 +551,7 @@ router.delete('/:id', async (req, res) => {
         res.json({ success: true, message: 'Task deleted successfully' });
     } catch (error) {
         console.error('Delete task error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -593,7 +593,7 @@ router.put('/:id/attachment', receivePdf, async (req, res) => {
         if (attachmentId != null) {
             try { await removeAttachment(attachmentId); } catch (_) { /* best effort */ }
         }
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -614,7 +614,7 @@ router.delete('/:id/attachment', async (req, res) => {
         res.json({ success: true });
     } catch (error) {
         console.error('Remove attached PDF error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 

@@ -1,9 +1,8 @@
 const express = require('express');
-const path = require('path');
-const fs = require('fs');
 const { PDFParse } = require('pdf-parse');
-const { execFileSync } = require('child_process');
+const { runEngine } = require('../lib/runEngine');
 const { requireAuth } = require('../middleware/requireAuth');
+const { rateLimit } = require('../lib/rateLimit');
 const { db } = require('../lib/db');
 const {
     receivePdf,
@@ -17,6 +16,23 @@ const {
 } = require('../lib/materialFiles');
 
 const router = express.Router();
+
+// Uploading and analyzing PDFs are the heaviest things the server does
+// (memory, the C++ engine, database space) - cap how often one account can.
+const uploadLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 30,
+    keyPrefix: 'pdf-upload',
+    message: 'You have uploaded a lot of PDFs in the last hour. Please wait a bit before uploading more.'
+});
+// Generous: changing one section's difficulty re-runs task generation, and
+// someone going down a long list of sections does that many times in a row.
+const analyzeLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 150,
+    keyPrefix: 'pdf-analyze',
+    message: 'Too many analyze requests. Please wait a few minutes and try again.'
+});
 
 router.use(requireAuth);
 
@@ -95,7 +111,7 @@ router.get('/', async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });
@@ -182,7 +198,7 @@ router.post('/', async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });
@@ -192,7 +208,7 @@ router.post('/', async (req, res) => {
 // ACTUAL PDF UPLOAD
 // ==========================================
 
-router.post('/upload', receivePdf, async (req, res) => {
+router.post('/upload', uploadLimiter, receivePdf, async (req, res) => {
     let materialId = null;
 
     try {
@@ -282,7 +298,7 @@ router.post('/upload', receivePdf, async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });
@@ -450,7 +466,7 @@ function detectSections(pages) {
 // one per line), get tasks out (key=value, one per line) - same CLI
 // contract studyTracker.cpp already uses for the Node <-> C++ boundary.
 //
-// Deliberately NOT called from inside a db.transaction() - execFileSync
+// Deliberately NOT called from inside a db.transaction() - the C++ run
 // blocks on an external process, and better-sqlite3 transactions should
 // stay short, DB-only operations. Throws on any failure (missing exe,
 // non-zero exit, or output that doesn't match the expected shape at all)
@@ -458,32 +474,12 @@ function detectSections(pages) {
 // returning an empty task list - a caller that wants "sections saved even
 // if task generation fails" should catch this explicitly, not rely on it
 // failing silently.
-function runSectionTaskManager(sectionRows) {
-    const exePath = path.join(__dirname, '../../cpp_engine/sectionTaskManager.exe');
-
-    if (!fs.existsSync(exePath)) {
-        throw new Error(`sectionTaskManager.exe not found at ${exePath} - rebuild it with: g++ -std=c++17 -O2 -o cpp_engine/sectionTaskManager.exe cpp_engine/sectionTaskManager.cpp`);
-    }
-
+async function runSectionTaskManager(sectionRows) {
     const input = sectionRows
         .map((s) => [s.id, s.title, s.start_page, s.end_page, s.estimated_minutes, s.difficulty].join('|'))
         .join('\n') + '\n';
 
-    let stdout;
-    try {
-        stdout = execFileSync(exePath, [], { input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-    } catch (err) {
-        // err.stderr/err.stdout are populated by execFileSync on a
-        // non-zero exit or spawn failure - surface all of it so a real
-        // failure (missing DLL, crash, antivirus block, etc.) is visible
-        // instead of looking like "0 tasks" for no reason.
-        const details = [
-            err.message,
-            err.stderr ? `stderr: ${String(err.stderr).slice(0, 500)}` : null,
-            err.stdout ? `stdout: ${String(err.stdout).slice(0, 500)}` : null
-        ].filter(Boolean).join(' | ');
-        throw new Error(`sectionTaskManager.exe failed to run: ${details}`);
-    }
+    const stdout = await runEngine('sectionTaskManager', input);
 
     const tasks = [];
     const lineRe = /section_id=(\d+)\s+priority=(\d+)\s+status=(.+)$/;
@@ -519,7 +515,7 @@ function runSectionTaskManager(sectionRows) {
 async function insertTasksForSections(insertedSections) {
     if (insertedSections.length === 0) return [];
 
-    const tasksFromCpp = runSectionTaskManager(insertedSections);
+    const tasksFromCpp = await runSectionTaskManager(insertedSections);
 
     const applyInsert = db.transaction(async (tx, rows) => {
         // All tasks in one database round trip, not one per task.
@@ -538,7 +534,7 @@ async function insertTasksForSections(insertedSections) {
 // PDF -> pages -> sections -> tasks (idempotent: safe to re-run)
 // ==========================================
 
-router.post('/:id/process', async (req, res) => {
+router.post('/:id/process', analyzeLimiter, async (req, res) => {
     let parser;
 
     try {
@@ -677,7 +673,8 @@ const applyPagesAndSections = db.transaction(async (tx) => {
             insertedTasks = await insertTasksForSections(insertedSections);
         } catch (err) {
             console.error(`Task generation failed for material ${materialId}:`, err.message);
-            taskGenerationError = err.message;
+            // The details are in the server log above; the user gets a plain message.
+            taskGenerationError = 'The task generator failed. Try "Regenerate tasks" in a moment.';
         }
 
         // Step 3: mark the material processed regardless of task-generation
@@ -709,7 +706,7 @@ const applyPagesAndSections = db.transaction(async (tx) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
 
     } finally {
@@ -726,7 +723,7 @@ const applyPagesAndSections = db.transaction(async (tx) => {
 // from /process, or to pick up a rebuilt sectionTaskManager.exe.
 // ==========================================
 
-router.post('/:id/regenerate-tasks', async (req, res) => {
+router.post('/:id/regenerate-tasks', analyzeLimiter, async (req, res) => {
     try {
         const materialId = Number(req.params.id);
         const material = await materialOwnedByUser(materialId, req.user.id);
@@ -778,7 +775,7 @@ router.post('/:id/regenerate-tasks', async (req, res) => {
         });
     } catch (error) {
         console.error(`Regenerate tasks error for material ${req.params.id}:`, error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -814,7 +811,7 @@ router.patch('/:id/deadline', async (req, res) => {
         res.json({ success: true, material_id: materialId, deadline });
     } catch (error) {
         console.error(`Update material deadline error for material ${req.params.id}:`, error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -855,7 +852,7 @@ router.patch('/sections/:sectionId/difficulty', async (req, res) => {
         res.json({ success: true, section_id: sectionId, material_id: section.material_id, difficulty });
     } catch (error) {
         console.error(`Update section difficulty error for section ${req.params.sectionId}:`, error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -914,7 +911,7 @@ router.get('/:id/sections', async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });
@@ -983,7 +980,7 @@ router.get('/:id/file', async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });

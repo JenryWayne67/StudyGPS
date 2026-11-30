@@ -50,4 +50,8 @@ function loadEnvFile(envPath) {
 
 loadEnvFile(path.join(__dirname, '../../.env'));
 
-module.exports = { loadEnvFile };
+// True on the live site. Render sets RENDER=true on its servers; NODE_ENV=production
+// works on any other host.
+const isProduction = process.env.NODE_ENV === 'production' || process.env.RENDER === 'true';
+
+module.exports = { loadEnvFile, isProduction };

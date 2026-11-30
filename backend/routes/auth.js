@@ -4,6 +4,7 @@ const { upsertGoogleUser, findUserByEmail, createLocalUser, toPublicUser, hasCom
 const { hashPassword, verifyPassword } = require('../lib/passwords');
 const { rateLimit } = require('../lib/rateLimit');
 const { db } = require('../lib/db');
+const { isProduction } = require('../lib/env');
 
 const router = express.Router();
 
@@ -16,8 +17,8 @@ const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET || '';
 // Google credentials. Where Google login is set up (the live site), or when
 // NODE_ENV is production, /dev-login doesn't exist - otherwise anyone could
 // sign into the same demo account and upload into the real database.
-const DEV_LOGIN_ENABLED =
-  (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) && process.env.NODE_ENV !== 'production';
+// (isProduction: NODE_ENV=production, or running on Render.)
+const DEV_LOGIN_ENABLED = (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) && !isProduction;
 
 const ensureGoogleConfigured = (req, res, next) => {
   if (!GOOGLE_CLIENT_ID || !GOOGLE_CLIENT_SECRET) {
@@ -27,7 +28,8 @@ const ensureGoogleConfigured = (req, res, next) => {
       <html>
       <head>
         <title>Google OAuth Configuration Needed</title>
-        <script src="https://cdn.tailwindcss.com"></script>
+        <link rel="stylesheet" href="/common.css">
+        <link rel="stylesheet" href="/tailwind.css">
       </head>
       <body class="bg-slate-50 flex items-center justify-center min-h-screen p-4 font-sans text-slate-800">
         <div class="max-w-md w-full bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center space-y-4">
@@ -217,15 +219,31 @@ router.get('/me', async (req, res) => {
 });
 
 // Logout Route
-router.get('/logout', (req, res, next) => {
-  if (req.logout) {
-    req.logout((err) => {
-      if (err) return next(err);
-      res.redirect('/index.html');
-    });
-  } else {
-    res.redirect('/index.html');
-  }
+// Logging out is a POST: as a GET, any other website (or an <img> in an
+// email) could sign people out just by pointing at this address. The pages'
+// logout links are turned into this POST by frontend/javascript/theme.js.
+router.post('/logout', (req, res, next) => {
+  if (!req.logout) return res.redirect(303, '/index.html');
+  req.logout((err) => {
+    if (err) return next(err);
+    res.redirect(303, '/index.html');
+  });
+});
+
+// Opening the old logout address directly (a bookmark, or a page whose
+// script didn't load) shows a button that sends the POST above.
+router.get('/logout', (req, res) => {
+  res.type('html').send(`<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Log out - StudyGPS</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="/common.css"><link rel="stylesheet" href="/tailwind.css"></head>
+<body class="bg-slate-50 min-h-screen flex items-center justify-center p-4 font-sans text-slate-900">
+  <form method="post" action="/api/auth/logout" class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm text-center space-y-4">
+    <p class="text-sm font-semibold">Log out of StudyGPS?</p>
+    <button type="submit" class="btn btn-primary">Log out</button>
+    <p><a href="/dashboard.html" class="text-xs text-slate-500">Back to the dashboard</a></p>
+  </form>
+</body></html>`);
 });
 
 module.exports = router;

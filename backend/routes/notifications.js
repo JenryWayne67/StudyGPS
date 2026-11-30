@@ -38,7 +38,7 @@ router.post('/test', async (req, res) => {
         res.json({ success: true, message: `Test email sent to ${to}.` });
     } catch (error) {
         console.error('Send test notification error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 

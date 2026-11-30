@@ -1,7 +1,7 @@
-require('./backend/lib/env'); // loads .env into process.env before anything below reads it
+const { isProduction } = require('./backend/lib/env'); // loads .env into process.env before anything below reads it
 
 const express = require('express');
-const cors = require('cors');
+const { securityHeaders } = require('./backend/lib/securityHeaders');
 
 const app = express();
 // Render (and most hosts) assign the port at runtime via $PORT and expect
@@ -11,7 +11,11 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 
-app.use(cors());
+// No CORS middleware: every page calls the API from this same site (the
+// Cloudflare proxy in cf-proxy/ serves both under one address too), so no
+// other website needs to read these responses.
+app.disable('x-powered-by');
+app.use(securityHeaders);
 
 
 const path = require('path');
@@ -126,6 +130,12 @@ async function migrateExistingDatabase() {
     console.log('Migrated: added user_preferences.email_notifications column.');
   }
 
+  // The user's own time zone, so reminders follow their clock, not the server's.
+  if (!prefColumnNames.includes('timezone')) {
+    await client.execute(`ALTER TABLE user_preferences ADD COLUMN timezone TEXT`);
+    console.log('Migrated: added user_preferences.timezone column.');
+  }
+
   const scheduleCols = await client.execute(`PRAGMA table_info(schedules)`);
   const scheduleColumnNames = scheduleCols.rows.map((r) => r.name);
 
@@ -218,10 +228,28 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Session configuration
-if (!process.env.SESSION_SECRET) {
+// The secret signs every login cookie: anyone who knows it can forge a cookie
+// for any user. A missing secret, or the sample value from .env.example, is
+// only tolerated on a developer's machine.
+const KNOWN_SAMPLE_SECRETS = ['studygps_super_secret_session_key', 'change-me'];
+const sessionSecretIsWeak =
+  !process.env.SESSION_SECRET ||
+  KNOWN_SAMPLE_SECRETS.includes(process.env.SESSION_SECRET) ||
+  process.env.SESSION_SECRET.length < 16;
+
+if (sessionSecretIsWeak && isProduction) {
+  console.error(
+    'SESSION_SECRET is missing, too short, or the sample value from .env.example. ' +
+    'Set it to a long random string (at least 16 characters; 64+ is better) in the host\'s environment ' +
+    'settings - for example the output of: ' +
+    `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
+  );
+  process.exit(1);
+}
+if (sessionSecretIsWeak) {
   console.warn(
-    '⚠️  SESSION_SECRET is not set (add it to .env) - falling back to an ' +
-    'insecure default. Set a real, random SESSION_SECRET before deploying.'
+    '⚠️  SESSION_SECRET is missing or weak - fine for local development, but the ' +
+    'server will refuse to start like this in production.'
   );
 }
 
@@ -449,32 +477,59 @@ function formatClock12(hhmm) {
   return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
 }
 
+// "YYYY-MM-DD" for a calendar day given as UTC year/month/day numbers.
+function ymd(y, m, d) {
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.toISOString().slice(0, 10);
+}
+
+// The user's own wall clock: today's date, yesterday's date and minutes
+// since midnight in their saved time zone (user_preferences.timezone, set by
+// the browser - see frontend/javascript/theme.js). The server runs on UTC on
+// Render, so using its clock sent reminders hours early or late. Users with
+// no saved time zone yet fall back to the server's clock, as before.
+function wallClock(timeZone, now) {
+  let y, m, d, hour, minute;
+  try {
+    if (!timeZone) throw new Error('no time zone');
+    const parts = {};
+    for (const p of new Intl.DateTimeFormat('en-US', {
+      timeZone, year: 'numeric', month: 'numeric', day: 'numeric',
+      hour: 'numeric', minute: 'numeric', hourCycle: 'h23'
+    }).formatToParts(now)) parts[p.type] = Number(p.value);
+    ({ year: y, month: m, day: d, hour, minute } = parts);
+  } catch (err) {
+    y = now.getFullYear(); m = now.getMonth() + 1; d = now.getDate();
+    hour = now.getHours(); minute = now.getMinutes();
+  }
+  return { today: ymd(y, m, d), yesterday: ymd(y, m, d - 1), nowMinutes: (hour % 24) * 60 + minute };
+}
+
 async function checkAndSendScheduleReminders() {
   try {
     const now = new Date();
-    const dateStr = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const today = dateStr(now);
-    // After midnight, last night's sessions are stored on yesterday's date as 24:00+.
-    const yesterday = dateStr(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
-    const nowMinutes = now.getHours() * 60 + now.getMinutes();
-    const windowEndMinutes = nowMinutes + REMINDER_WINDOW_MINUTES;
+    // Every user's "today" or "yesterday" falls within a day of the server's.
+    const serverToday = wallClock(null, now).today;
+    const [sy, sm, sd] = serverToday.split('-').map(Number);
+    const earliest = ymd(sy, sm, sd - 2);
+    const latest = ymd(sy, sm, sd + 1);
 
     const rows = await db.prepare(`
       SELECT
           sch.id AS schedule_id, sch.date, sch.start_time, sch.end_time,
           s.title, c.name AS course_name,
-          u.id AS user_id, u.email, u.name AS user_name
+          u.id AS user_id, u.email, u.name AS user_name, up.timezone
       FROM schedules sch
       JOIN tasks t ON t.id = sch.task_id
       JOIN sections s ON s.id = t.section_id
       JOIN courses c ON c.id = s.course_id
       JOIN users u ON u.id = c.user_id
       JOIN user_preferences up ON up.user_id = u.id
-      WHERE sch.date IN (?, ?)
+      WHERE sch.date BETWEEN ? AND ?
         AND (sch.reminder_sent IS NULL OR sch.reminder_sent = 0)
         AND up.email_notifications = 1
         AND t.status != 'Completed'
-    `).all(today, yesterday);
+    `).all(earliest, latest);
 
     // One session can cover several short sections - one schedules row
     // per section, all sharing the same start/end time. Send one reminder
@@ -489,6 +544,10 @@ async function checkAndSendScheduleReminders() {
     }
 
     for (const session of sessions.values()) {
+      const { today, yesterday, nowMinutes } = wallClock(session.timezone, now);
+      const windowEndMinutes = nowMinutes + REMINDER_WINDOW_MINUTES;
+      // After midnight, last night's sessions are stored on yesterday's date as 24:00+.
+      if (session.date !== today && session.date !== yesterday) continue;
       const [sh, sm] = String(session.start_time).split(':').map(Number);
       const startMinutes = sh * 60 + sm - (session.date === yesterday ? 1440 : 0);
       // Not upcoming within the reminder window yet (or its window has
