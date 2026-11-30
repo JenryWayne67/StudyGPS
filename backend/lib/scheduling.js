@@ -89,34 +89,30 @@ function readClock(body) {
 
 // A day's start/end is when the user is AVAILABLE, not a promise that
 // every one of those minutes should be filled with back-to-back sessions.
-// A long window (e.g. 2:30pm-10:00pm) realistically has to make room for
-// dinner and a break in the evening, not just the short inter-session
-// breaks used between study chunks. So any day whose window spans this
-// range gets split into an "afternoon" slot and a "night" slot around it,
-// the same way a person would actually plan their evening.
-//
-// Fixed for now rather than a new preference - a sensible default that
-// covers the common dinner/wind-down slot. Worth making configurable if
-// users want to shift it.
+// Weekend days (Saturday and Sunday) with a long window make room for
+// lunch and dinner, not just the short inter-session breaks. Weekdays
+// stay packed: an evening like 6:00-9:00pm is the study block, not a
+// day that happens to include dinner.
+const WEEKEND_DAYS = new Set(['Saturday', 'Sunday']);
+const LUNCH_BREAK_START_MINUTES = timeToMinutes('12:00'); // 12:00 PM
+const LUNCH_BREAK_END_MINUTES = timeToMinutes('13:30');   // 1:30 PM
 const LONG_BREAK_START_MINUTES = timeToMinutes('18:00'); // 6:00 PM
 const LONG_BREAK_END_MINUTES = timeToMinutes('19:30');   // 7:30 PM
 const MIN_USABLE_SEGMENT_MINUTES = 30; // a sliver shorter than this isn't worth its own session
 
-function splitAroundLongBreak(startMinutes, endMinutes) {
-    // Only carve out a dinner break when the window genuinely SPANS it -
-    // usable study time before 6:00pm AND after 7:30pm. A 3-hour evening
-    // window that starts at 6:00pm (18:00-21:00) is the study block the
-    // user offered, not a long afternoon that happens to include dinner;
-    // splitting that used to throw away 90 minutes and postpone work.
-    const beforeMinutes = LONG_BREAK_START_MINUTES - startMinutes;
-    const afterMinutes = endMinutes - LONG_BREAK_END_MINUTES;
-    const spansBreak = beforeMinutes >= MIN_USABLE_SEGMENT_MINUTES && afterMinutes >= MIN_USABLE_SEGMENT_MINUTES;
+function splitAroundBreak(startMinutes, endMinutes, breakStart, breakEnd) {
+    // Only carve out the meal when the window genuinely SPANS it -
+    // usable study time before AND after. A 3-hour evening that starts
+    // at 6:00pm is the study block the user offered, not a long afternoon
+    // that happens to include dinner.
+    const spansBreak = (breakStart - startMinutes) >= MIN_USABLE_SEGMENT_MINUTES
+        && (endMinutes - breakEnd) >= MIN_USABLE_SEGMENT_MINUTES;
     if (!spansBreak) {
         return [{ startMinutes, endMinutes }];
     }
 
-    const beforeEnd = Math.min(endMinutes, LONG_BREAK_START_MINUTES);
-    const afterStart = Math.max(startMinutes, LONG_BREAK_END_MINUTES);
+    const beforeEnd = Math.min(endMinutes, breakStart);
+    const afterStart = Math.max(startMinutes, breakEnd);
 
     const segments = [];
     if (beforeEnd - startMinutes >= MIN_USABLE_SEGMENT_MINUTES) {
@@ -126,10 +122,26 @@ function splitAroundLongBreak(startMinutes, endMinutes) {
         segments.push({ startMinutes: afterStart, endMinutes });
     }
 
-    // Both sides too small to bother with (e.g. someone's only free time IS
-    // 6:00-7:30pm) - keep the original window rather than losing the day.
+    // Both sides too small to bother with (e.g. someone's only free time
+    // IS the meal slot) - keep the original window rather than losing the day.
     if (segments.length === 0) {
         return [{ startMinutes, endMinutes }];
+    }
+    return segments;
+}
+
+function splitAroundLongBreak(startMinutes, endMinutes, dayLabel) {
+    if (!WEEKEND_DAYS.has(dayLabel)) {
+        return [{ startMinutes, endMinutes }];
+    }
+    const meals = [
+        [LUNCH_BREAK_START_MINUTES, LUNCH_BREAK_END_MINUTES],
+        [LONG_BREAK_START_MINUTES, LONG_BREAK_END_MINUTES]
+    ];
+    let segments = [{ startMinutes, endMinutes }];
+    for (const [breakStart, breakEnd] of meals) {
+        segments = segments.flatMap((seg) =>
+            splitAroundBreak(seg.startMinutes, seg.endMinutes, breakStart, breakEnd));
     }
     return segments;
 }
@@ -137,8 +149,8 @@ function splitAroundLongBreak(startMinutes, endMinutes) {
 const MINUTES_PER_DAY = 1440;
 
 // Build one or more SLOTs per study day for the next DAYS_TO_PLAN days
-// starting today (dayIndex 0), each day with its own hours (day_schedule) and
-// split around dinner (splitAroundLongBreak()).
+// starting today (dayIndex 0), each day with its own hours (day_schedule).
+// Saturday and Sunday also split around lunch and dinner.
 //
 // A window that ends before it starts runs past midnight (e.g. 8:30pm-2am).
 // The whole night stays on its study day - same date, same daily limit - with
@@ -190,7 +202,7 @@ function buildSlotsAndDateMap(preferences, clock) {
             const pastUntil = dayIndex === -1 ? MINUTES_PER_DAY + earliestToday : dayIndex === 0 ? earliestToday : 0;
             start = Math.max(start, pastUntil);
             if (end <= start) continue;
-            for (const seg of splitAroundLongBreak(start, end)) {
+            for (const seg of splitAroundLongBreak(start, end, window.dayLabel)) {
                 slots.push({
                     dayLabel: window.dayLabel,
                     dayIndex,
@@ -320,6 +332,8 @@ function remainingTask(task, heldRows) {
 
 module.exports = {
     DAYS_TO_PLAN,
+    LUNCH_BREAK_START_MINUTES,
+    LUNCH_BREAK_END_MINUTES,
     LONG_BREAK_START_MINUTES,
     LONG_BREAK_END_MINUTES,
     parseDaySchedule,
