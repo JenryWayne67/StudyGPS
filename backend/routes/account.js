@@ -80,7 +80,7 @@ router.post('/clear-study-data', async (req, res) => {
         });
     } catch (error) {
         console.error('Clear study data error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 

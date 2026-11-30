@@ -95,8 +95,7 @@ router.post('/', async (req, res) => {
 
                     return res.status(500).json({
                         success: false,
-                        error: 'C++ study tracker failed',
-                        details: stderr || error.message
+                        error: 'C++ study tracker failed'
                     });
                 }
 
@@ -202,7 +201,7 @@ router.post('/', async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });
@@ -231,7 +230,7 @@ router.get('/', async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });

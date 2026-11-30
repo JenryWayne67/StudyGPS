@@ -53,7 +53,7 @@ router.get('/', async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });
@@ -106,7 +106,7 @@ router.post('/', async (req, res) => {
 
         res.status(500).json({
             success: false,
-            error: error.message
+            error: 'Something went wrong on our side. Please try again.'
         });
     }
 });
@@ -160,7 +160,7 @@ router.put('/:id', async (req, res) => {
         res.json({ success: true, message: 'Course updated successfully', course: updated });
     } catch (error) {
         console.error('Update course error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -228,7 +228,7 @@ router.delete('/:id', async (req, res) => {
         res.json({ success: true, message: 'Course deleted successfully' });
     } catch (error) {
         console.error('Delete course error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 

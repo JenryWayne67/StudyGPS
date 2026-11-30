@@ -11,6 +11,7 @@
 const express = require('express');
 const { requireAuth } = require('../middleware/requireAuth');
 const { sendMail, isConfigured } = require('../lib/mailer');
+const { escapeHtml } = require('../lib/escapeHtml');
 
 const router = express.Router();
 
@@ -27,7 +28,7 @@ router.post('/test', async (req, res) => {
             to,
             subject: 'StudyGPS - test notification',
             text: `Hi ${req.user.name || 'there'}, this is a test email from StudyGPS. If you got this, email notifications are working.`,
-            html: `<p>Hi ${req.user.name || 'there'},</p><p>This is a test email from StudyGPS. If you got this, email notifications are working.</p>`
+            html: `<p>Hi ${escapeHtml(req.user.name || 'there')},</p><p>This is a test email from StudyGPS. If you got this, email notifications are working.</p>`
         });
 
         if (!result.sent) {
@@ -37,7 +38,7 @@ router.post('/test', async (req, res) => {
         res.json({ success: true, message: `Test email sent to ${to}.` });
     } catch (error) {
         console.error('Send test notification error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 

@@ -14,6 +14,16 @@
 // after and wins if it disagrees - e.g. a different device already
 // changed it).
 
+// Every page loads this file, so the HTML escaper they share lives here too.
+// Wrap any text a user or an uploaded PDF supplied (course names, section
+// titles, filenames, error messages) before putting it into innerHTML, so it
+// shows as text instead of running as markup or script.
+function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
+}
+
 (function () {
     const STORAGE_KEY = 'studygps_dark_mode';
 
@@ -198,6 +208,24 @@
         }
     }
 
+    // Email reminders are sent by the server, whose clock isn't the user's -
+    // tell it this browser's time zone whenever it differs from the saved one.
+    function syncTimeZone(savedTimeZone) {
+        let tz;
+        try {
+            tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        } catch (err) {
+            return;
+        }
+        if (!tz || tz === savedTimeZone) return;
+        fetch('/api/preferences/timezone', {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ timezone: tz })
+        }).catch(() => {});
+    }
+
     async function fetchServerPreference() {
         try {
             const res = await fetch('/api/preferences', { credentials: 'same-origin' });
@@ -207,6 +235,7 @@
             applyTheme(isDark);
             persistLocally(isDark);
             updateToggleIcon();
+            syncTimeZone(data.timezone);
         } catch (err) {
             // Offline / server not reachable - keep whatever's already applied.
         }
@@ -265,3 +294,14 @@
     // chart library that needs re-rendering with new colors).
     window.StudyGPSTheme = { toggle: toggleTheme, isDark: isDarkNow };
 })();
+
+// Logout links: the server only logs out on a POST (a plain link would let
+// any other site log people out), so a click on one sends that POST instead.
+document.addEventListener('click', (event) => {
+    const link = event.target.closest && event.target.closest('a[href="/api/auth/logout"]');
+    if (!link) return;
+    event.preventDefault();
+    fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+        .catch(() => {})
+        .then(() => { window.location.href = '/index.html'; });
+});

@@ -28,8 +28,21 @@ const DEFAULTS = {
     break_length: 10,
     max_daily_minutes: 120,
     dark_mode: 0,
-    email_notifications: 0
+    email_notifications: 0,
+    timezone: null
 };
+
+// An IANA time zone name the server's Intl actually knows ("Asia/Yangon"),
+// or null for anything else.
+function validTimeZone(tz) {
+    if (typeof tz !== 'string' || !tz || tz.length > 64) return null;
+    try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        return tz;
+    } catch (err) {
+        return null;
+    }
+}
 
 function parseDaySchedule(raw) {
     if (!raw) return {};
@@ -53,7 +66,8 @@ function shapeRow(row) {
         break_length: merged.break_length ?? DEFAULTS.break_length,
         max_daily_minutes: merged.max_daily_minutes || DEFAULTS.max_daily_minutes,
         dark_mode: !!merged.dark_mode,
-        email_notifications: !!merged.email_notifications
+        email_notifications: !!merged.email_notifications,
+        timezone: merged.timezone || null
     };
 }
 
@@ -65,14 +79,14 @@ function shapeRow(row) {
 router.get('/', async (req, res) => {
     try {
         const row = await db.prepare(`
-            SELECT study_days, preferred_start, preferred_end, day_schedule, session_length, break_length, max_daily_minutes, dark_mode, email_notifications
+            SELECT study_days, preferred_start, preferred_end, day_schedule, session_length, break_length, max_daily_minutes, dark_mode, email_notifications, timezone
             FROM user_preferences WHERE user_id = ?
         `).get(req.user.id);
 
         res.json({ success: true, ...shapeRow(row) });
     } catch (error) {
         console.error('Get preferences error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 
@@ -91,7 +105,7 @@ router.put('/', async (req, res) => {
         const userId = req.user.id;
 
         const existing = await db.prepare(`
-            SELECT study_days, preferred_start, preferred_end, day_schedule, session_length, break_length, max_daily_minutes, dark_mode, email_notifications
+            SELECT study_days, preferred_start, preferred_end, day_schedule, session_length, break_length, max_daily_minutes, dark_mode, email_notifications, timezone
             FROM user_preferences WHERE user_id = ?
         `).get(userId);
 
@@ -137,7 +151,27 @@ router.put('/', async (req, res) => {
         res.json({ success: true, ...shapeRow(next) });
     } catch (error) {
         console.error('Update preferences error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
+    }
+});
+
+// PUT /api/preferences/timezone  { timezone: "Asia/Yangon" }
+// theme.js sends the browser's time zone whenever it differs from the
+// stored one, so email reminders go out at the user's own local time (the
+// server's clock is UTC on Render). Only updates an existing row: creating
+// one here would mark the user as having finished the interview (see
+// hasCompletedOnboarding in backend/lib/users.js).
+router.put('/timezone', async (req, res) => {
+    try {
+        const timezone = validTimeZone((req.body || {}).timezone);
+        if (!timezone) {
+            return res.status(400).json({ success: false, error: 'Unknown time zone.' });
+        }
+        await db.prepare(`UPDATE user_preferences SET timezone = ? WHERE user_id = ?`).run(timezone, req.user.id);
+        res.json({ success: true, timezone });
+    } catch (error) {
+        console.error('Update time zone error:', error);
+        res.status(500).json({ success: false, error: 'Could not save your time zone.' });
     }
 });
 

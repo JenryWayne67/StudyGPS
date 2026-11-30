@@ -11,9 +11,7 @@
 // happens in JS - it all lives in the C++ ProgressReport class.
 
 const express = require('express');
-const path = require('path');
-const fs = require('fs');
-const { execFileSync } = require('child_process');
+const { runEngine } = require('../lib/runEngine');
 const { requireAuth } = require('../middleware/requireAuth');
 const { db } = require('../lib/db');
 
@@ -75,29 +73,13 @@ function mergeAllCourses(allCourses, courseProgress) {
 // one per line), get a REPORT line plus one COURSE line per course out
 // (key=value, same CLI contract the other engines use). Throws on any
 // failure instead of returning fake-looking zeros.
-function runProgressReport(taskRows) {
-    const exePath = path.join(__dirname, '../../cpp_engine/progressReport.exe');
-
-    if (!fs.existsSync(exePath)) {
-        throw new Error(`progressReport.exe not found at ${exePath} - rebuild it with: g++ -std=c++17 -O2 -o cpp_engine/progressReport.exe cpp_engine/progressReport.cpp`);
-    }
-
+async function runProgressReport(taskRows) {
     const input = taskRows
         .map((t) => [t.task_name, t.course_name, t.status, t.planned_minutes, t.actual_minutes].join('|'))
         .map((line) => `TASK|${line}`)
         .join('\n') + '\n';
 
-    let stdout;
-    try {
-        stdout = execFileSync(exePath, [], { input, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-    } catch (err) {
-        const details = [
-            err.message,
-            err.stderr ? `stderr: ${String(err.stderr).slice(0, 500)}` : null,
-            err.stdout ? `stdout: ${String(err.stdout).slice(0, 500)}` : null
-        ].filter(Boolean).join(' | ');
-        throw new Error(`progressReport.exe failed to run: ${details}`);
-    }
+    const stdout = await runEngine('progressReport', input, { maxBuffer: 16 * 1024 * 1024 });
 
     const reportRe = /^REPORT\s+tasks_completed=(\d+)\s+tasks_total=(\d+)\s+completion_rate=([\d.]+)\s+study_minutes=(\d+)\s+schedule_adherence=([\d.]+)/;
     const courseRe = /^COURSE\s+total=(\d+)\s+completed=(\d+)\s+percentage=([\d.]+)\s+name=(.+)$/;
@@ -167,11 +149,11 @@ router.get('/', async (req, res) => {
             });
         }
 
-        const { report, courses } = runProgressReport(taskRows);
+        const { report, courses } = await runProgressReport(taskRows);
         res.json({ success: true, report, courses: mergeAllCourses(allCourses, courses) });
     } catch (error) {
         console.error('Get progress error:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
     }
 });
 

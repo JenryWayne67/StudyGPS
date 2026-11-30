@@ -395,8 +395,8 @@
           <div class="${idx > 0 ? 'pt-4' : 'pt-2'} flex items-center justify-between gap-4">
             <div class="space-y-1">
               <span class="text-xs font-bold text-blue-600">${formatClock(item.start_time)}</span>
-              <h3 class="text-sm font-bold text-slate-900">${sessionTitle(item)}</h3>
-              <p class="text-xs text-slate-500 font-medium">${item.course_name || 'Study'}${pages ? ` • ${pages}` : ''}</p>
+              <h3 class="text-sm font-bold text-slate-900">${escapeHtml(sessionTitle(item))}</h3>
+              <p class="text-xs text-slate-500 font-medium">${escapeHtml(item.course_name || 'Study')}${pages ? ` • ${pages}` : ''}</p>
             </div>
             <a href="tasks.html?task_id=${sessionTarget(item).task_id}${minutesParam}" class="btn btn-primary btn-sm whitespace-nowrap">
               Start &rarr;

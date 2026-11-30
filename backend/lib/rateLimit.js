@@ -23,10 +23,14 @@ setInterval(() => {
     }
 }, 15 * 60 * 1000).unref();
 
-function rateLimit({ windowMs, max, keyPrefix }) {
+// Keyed by the signed-in user when there is one (so classmates sharing one
+// school/campus IP don't use up each other's allowance), otherwise by IP.
+function rateLimit({ windowMs, max, keyPrefix, message }) {
     return (req, res, next) => {
-        const ip = req.ip || req.connection?.remoteAddress || 'unknown';
-        const key = `${keyPrefix}:${ip}`;
+        const who = req.user && req.user.id != null
+            ? `user:${req.user.id}`
+            : `ip:${req.ip || req.connection?.remoteAddress || 'unknown'}`;
+        const key = `${keyPrefix}:${who}`;
         const now = Date.now();
 
         let bucket = buckets.get(key);
@@ -41,7 +45,8 @@ function rateLimit({ windowMs, max, keyPrefix }) {
             const retryAfterSeconds = Math.ceil((bucket.windowStart + windowMs - now) / 1000);
             res.set('Retry-After', String(Math.max(retryAfterSeconds, 1)));
             return res.status(429).json({
-                error: 'Too many attempts. Please wait a bit before trying again.'
+                success: false,
+                error: message || 'Too many attempts. Please wait a bit before trying again.'
             });
         }
 

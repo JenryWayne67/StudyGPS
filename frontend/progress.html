@@ -320,7 +320,7 @@
         courseList.innerHTML = courses.map((c, i) => `
           <div class="space-y-1.5">
             <div class="flex items-center justify-between text-xs font-bold">
-              <span class="text-slate-800">${c.name}</span>
+              <span class="text-slate-800">${escapeHtml(c.name)}</span>
               <span class="${courseTextColors[i % courseTextColors.length]}">${c.percentage}%</span>
             </div>
             <div class="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
