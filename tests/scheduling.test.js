@@ -49,6 +49,12 @@ test('a window starting after dinner is left whole', () => {
     ]);
 });
 
+test('a 3-hour evening window starting at dinner is left whole', () => {
+    assert.deepEqual(splitAroundLongBreak(at('18:00'), at('21:00')), [
+        { startMinutes: at('18:00'), endMinutes: at('21:00') }
+    ]);
+});
+
 test('a dinner split leaving only slivers keeps the original window', () => {
     assert.deepEqual(splitAroundLongBreak(at('17:50'), at('19:40')), [
         { startMinutes: at('17:50'), endMinutes: at('19:40') }

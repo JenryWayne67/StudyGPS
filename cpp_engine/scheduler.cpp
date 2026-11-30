@@ -71,7 +71,9 @@ public:
     }
 
     // Plans each chain's sessions, merges them into one order, then places each in the
-    // earliest slot after the previous one; once a chain's session doesn't fit, the rest waits.
+    // earliest leftover hole after that chain's previous session. A leftover shorter
+    // than a full session is still used (a shorter block) instead of postponing.
+    // Once a chain cannot place anything, the rest of that chain waits.
     std::vector<ScheduledSession> generateSchedule() {
         std::vector<ScheduledSession> schedule;
         unscheduledWarnings_.clear();
@@ -85,10 +87,10 @@ public:
         for (const TimeSlot& slot : availableSlots_) {
             largestDailyTarget = std::max(largestDailyTarget, slot.dailyTarget);
         }
-        if (sessionLength > largestDailyTarget && !availableSlots_.empty()) {
+        if (largestDailyTarget < kMinPlaceMinutes && !availableSlots_.empty()) {
             unscheduledWarnings_.push_back(
-                "Session length (" + std::to_string(sessionLength) + " min) is longer than every daily study target (up to " +
-                std::to_string(largestDailyTarget) + " min) - full sessions cannot be scheduled");
+                "Every daily study target is under " + std::to_string(kMinPlaceMinutes) +
+                " min (up to " + std::to_string(largestDailyTarget) + " min) - nothing can be scheduled");
         }
 
         std::vector<std::vector<int>> streams = buildStreams();
@@ -111,20 +113,31 @@ public:
         std::vector<TimeSlot> remainingSlots = availableSlots_;
         std::map<int, int> dailyUsedMinutes;
 
-        int minDay = std::numeric_limits<int>::min();
-        int minStart = 0;
+        std::vector<int> chainMinDay(chainSessions.size(), std::numeric_limits<int>::min());
+        std::vector<int> chainMinStart(chainSessions.size(), 0);
         std::vector<bool> chainBlocked(chainSessions.size(), false);
 
-        for (const PlannedSession& planned : ordered) {
+        for (size_t i = 0; i < ordered.size(); ++i) {
+            PlannedSession planned = ordered[i];
+            int placeMinutes = 0;
             int slotIdx = chainBlocked[planned.chain]
                 ? -1
-                : findAvailableSlot(remainingSlots, dailyUsedMinutes, planned.minutes, minDay, minStart);
+                : findAvailableSlot(remainingSlots, dailyUsedMinutes, planned.minutes,
+                                    chainMinDay[planned.chain], chainMinStart[planned.chain],
+                                    placeMinutes);
             if (slotIdx == -1) {
                 chainBlocked[planned.chain] = true;
                 unscheduledWarnings_.push_back(
                     "Could not find room for a " + std::to_string(planned.minutes) +
                     "-minute session covering " + describeSession(planned));
                 continue;
+            }
+
+            if (placeMinutes < planned.minutes) {
+                PlannedSession rest;
+                if (splitPlannedSession(planned, rest, placeMinutes)) {
+                    ordered.insert(ordered.begin() + static_cast<std::ptrdiff_t>(i) + 1, std::move(rest));
+                }
             }
 
             TimeSlot& slot = remainingSlots[slotIdx];
@@ -134,8 +147,8 @@ public:
                                                   piece.partNumber, piece.totalParts));
             }
 
-            minDay = slot.dayIndex;
-            minStart = slot.startMinutes + planned.minutes;
+            chainMinDay[planned.chain] = slot.dayIndex;
+            chainMinStart[planned.chain] = slot.startMinutes + planned.minutes;
             dailyUsedMinutes[slot.dayIndex] += planned.minutes;
             slot.startMinutes += planned.minutes;
             slot.startMinutes = std::min(slot.startMinutes + config_.breakLengthMinutes, slot.endMinutes);
@@ -335,6 +348,8 @@ private:
 
     // Shortest partial-page share of a session that is still listed.
     static constexpr long long kMinPieceMinutes = 10;
+    // Shortest leftover block worth placing instead of postponing.
+    static constexpr int kMinPlaceMinutes = 10;
 
     // Work due within this many days gets extra turns.
     static constexpr int kUrgentDays = 3;
@@ -394,10 +409,65 @@ private:
         return ordered;
     }
 
-    // Index of the first slot at/after (minDay, minStart) with room left, or -1.
+    // Cut `place` minutes off the front of `first`; `rest` holds the remainder.
+    // Pages stay in order: the prefix keeps the first pages, the remainder the rest.
+    static bool splitPlannedSession(PlannedSession& first, PlannedSession& rest, int place) {
+        const int total = first.minutes;
+        if (place <= 0 || place >= total) return false;
+        rest = first;
+        rest.minutes = total - place;
+        first.minutes = place;
+
+        int totalPages = 0;
+        for (const SessionPiece& piece : rest.pieces) {
+            if (piece.startPage >= 0) totalPages += piece.endPage - piece.startPage + 1;
+        }
+        if (totalPages == 0) {
+            first.pieces = rest.pieces;
+            return true;
+        }
+
+        int pagesFirst = static_cast<int>((2LL * place * totalPages + total) / (2 * total));
+        pagesFirst = std::max(1, std::min(totalPages - (totalPages > 1 ? 1 : 0), pagesFirst));
+
+        std::vector<SessionPiece> firstPieces;
+        std::vector<SessionPiece> restPieces;
+        int seen = 0;
+        for (const SessionPiece& piece : rest.pieces) {
+            if (piece.startPage < 0) {
+                (seen < pagesFirst ? firstPieces : restPieces).push_back(piece);
+                continue;
+            }
+            const int n = piece.endPage - piece.startPage + 1;
+            const int take = std::max(0, std::min(n, pagesFirst - seen));
+            if (take <= 0) {
+                restPieces.push_back(piece);
+            } else if (take >= n) {
+                firstPieces.push_back(piece);
+            } else {
+                SessionPiece a = piece;
+                a.endPage = piece.startPage + take - 1;
+                SessionPiece b = piece;
+                b.startPage = a.endPage + 1;
+                firstPieces.push_back(a);
+                restPieces.push_back(b);
+            }
+            seen += n;
+        }
+        if (firstPieces.empty()) firstPieces.push_back(rest.pieces.front());
+        if (restPieces.empty()) restPieces.push_back(rest.pieces.back());
+        first.pieces = std::move(firstPieces);
+        rest.pieces = std::move(restPieces);
+        return true;
+    }
+
+    // Index of the first slot at/after (minDay, minStart) with leftover study
+    // time. A leftover shorter than neededMinutes is still returned so the
+    // caller can place a shorter block instead of jumping to a later day.
     int findAvailableSlot(const std::vector<TimeSlot>& slots,
                            const std::map<int, int>& dailyUsedMinutes,
-                           int neededMinutes, int minDay, int minStart) const {
+                           int neededMinutes, int minDay, int minStart,
+                           int& placeMinutes) const {
         for (int i = 0; i < static_cast<int>(slots.size()); ++i) {
             const TimeSlot& slot = slots[i];
             if (slot.dayIndex < minDay || (slot.dayIndex == minDay && slot.startMinutes < minStart)) continue;
@@ -406,8 +476,14 @@ private:
             auto it = dailyUsedMinutes.find(slot.dayIndex);
             if (it != dailyUsedMinutes.end()) usedToday = it->second;
 
-            if (usedToday + neededMinutes > slot.dailyTarget) continue;
-            if (slot.endMinutes - slot.startMinutes >= neededMinutes) return i;
+            const int dailyLeft = slot.dailyTarget - usedToday;
+            const int slotLeft = slot.endMinutes - slot.startMinutes;
+            const int usable = std::min(dailyLeft, slotLeft);
+            if (usable <= 0) continue;
+            const int place = std::min(neededMinutes, usable);
+            if (place < neededMinutes && place < kMinPlaceMinutes) continue;
+            placeMinutes = place;
+            return i;
         }
         return -1;
     }
