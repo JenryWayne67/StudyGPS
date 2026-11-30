@@ -40,6 +40,7 @@ const { upsertGoogleUser, AccountLinkError } = require('./backend/lib/users');
 const { sendMail } = require('./backend/lib/mailer');
 const { escapeHtml } = require('./backend/lib/escapeHtml');
 const { ymd, wallClock } = require('./backend/lib/wallClock');
+const { ensureProgressHistory } = require('./backend/lib/progressHistory');
 
 const frontendPath = path.join(__dirname, 'frontend');
 
@@ -151,6 +152,15 @@ async function migrateExistingDatabase() {
   if (!scheduleColumnNames.includes('completed')) {
     await client.execute(`ALTER TABLE schedules ADD COLUMN completed INTEGER DEFAULT 0`);
     console.log('Migrated: added schedules.completed column.');
+  }
+
+  if (!scheduleColumnNames.includes('completed_at')) {
+    await client.execute(`ALTER TABLE schedules ADD COLUMN completed_at TEXT`);
+  }
+
+  const taskCols = await client.execute(`PRAGMA table_info(tasks)`);
+  if (!taskCols.rows.some((r) => r.name === 'completed_at')) {
+    await client.execute(`ALTER TABLE tasks ADD COLUMN completed_at TEXT`);
   }
 
   const sectionCols = await client.execute(`PRAGMA table_info(sections)`);
@@ -559,6 +569,7 @@ async function checkAndSendScheduleReminders() {
 // and every route ultimately depends on it.
 async function start() {
   await ensureSchema();
+  await ensureProgressHistory(client);
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`StudyGPS server running on http://0.0.0.0:${PORT}`);
   });

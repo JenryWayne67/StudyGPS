@@ -27,6 +27,9 @@ router.post('/clear-study-data', async (req, res) => {
         const clear = db.transaction(async (tx) => {
             const courseIds = (await tx.prepare(`SELECT id FROM courses WHERE user_id = ?`).all(userId)).map((r) => r.id);
             if (courseIds.length === 0) {
+                await tx.prepare(`DELETE FROM progress_study_history WHERE user_id = ?`).run(userId);
+                await tx.prepare(`DELETE FROM progress_schedule_history WHERE user_id = ?`).run(userId);
+                await tx.prepare(`DELETE FROM progress_task_history WHERE user_id = ?`).run(userId);
                 return { materialsDeleted: 0 };
             }
             const coursePlaceholders = courseIds.map(() => '?').join(',');
@@ -67,6 +70,12 @@ router.post('/clear-study-data', async (req, res) => {
 
             await tx.prepare(`DELETE FROM sections WHERE course_id IN (${coursePlaceholders})`).run(...courseIds);
             await tx.prepare(`DELETE FROM materials WHERE course_id IN (${coursePlaceholders})`).run(...courseIds);
+
+            // The archive triggers above preserve report facts for normal
+            // regeneration. An explicit account reset must clear them too.
+            await tx.prepare(`DELETE FROM progress_study_history WHERE user_id = ?`).run(userId);
+            await tx.prepare(`DELETE FROM progress_schedule_history WHERE user_id = ?`).run(userId);
+            await tx.prepare(`DELETE FROM progress_task_history WHERE user_id = ?`).run(userId);
 
             return { materialsDeleted: materialRows.length };
         });

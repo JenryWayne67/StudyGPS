@@ -490,8 +490,8 @@ router.patch('/:id/complete', async (req, res) => {
 
         if (scheduleId) {
             const updated = await db.prepare(`
-                UPDATE schedules SET completed = ? WHERE id = ? AND task_id = ?
-            `).run(completed ? 1 : 0, scheduleId, taskId);
+                UPDATE schedules SET completed = ?, completed_at = CASE WHEN ? = 1 THEN COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ELSE NULL END WHERE id = ? AND task_id = ?
+            `).run(completed ? 1 : 0, completed ? 1 : 0, scheduleId, taskId);
             if (!updated.changes) {
                 return res.status(404).json({ success: false, error: 'That session no longer exists. Please reload.' });
             }
@@ -505,8 +505,8 @@ router.patch('/:id/complete', async (req, res) => {
             status = logged && Number(logged.n) > 0 ? 'In Progress' : 'Not Started';
         }
 
-        await db.prepare(`UPDATE tasks SET status = ? WHERE id = ?`).run(status, taskId);
-        await db.prepare(`UPDATE schedules SET completed = ? WHERE task_id = ?`).run(completed ? 1 : 0, taskId);
+        await db.prepare(`UPDATE tasks SET status = ?, completed_at = CASE WHEN ? = 'Completed' THEN COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ELSE NULL END WHERE id = ?`).run(status, status, taskId);
+        await db.prepare(`UPDATE schedules SET completed = ?, completed_at = CASE WHEN ? = 1 THEN COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ELSE NULL END WHERE task_id = ?`).run(completed ? 1 : 0, completed ? 1 : 0, taskId);
 
         res.json({ success: true, task: { id: taskId, status } });
     } catch (error) {

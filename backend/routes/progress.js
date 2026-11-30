@@ -14,6 +14,7 @@ const express = require('express');
 const { runEngine } = require('../lib/runEngine');
 const { requireAuth } = require('../middleware/requireAuth');
 const { db } = require('../lib/db');
+const { weeklyProgress } = require('../lib/progressWeekly');
 
 const router = express.Router();
 
@@ -154,6 +155,16 @@ router.get('/', async (req, res) => {
     } catch (error) {
         console.error('Get progress error:', error);
         res.status(500).json({ success: false, error: 'Something went wrong on our side. Please try again.' });
+    }
+});
+
+router.get('/weekly', async (req, res) => {
+    try {
+        res.json({ success: true, week: await weeklyProgress(db, req.user.id, req.query.week) });
+    } catch (error) {
+        if (error instanceof RangeError) return res.status(400).json({ success: false, error: error.message });
+        console.error('Weekly progress error:', error);
+        res.status(500).json({ success: false, error: 'Could not load the weekly report.' });
     }
 });
 
