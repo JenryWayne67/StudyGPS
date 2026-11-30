@@ -599,19 +599,36 @@
 
     function showGenerationWarnings(result, successMessage = 'Schedule recalculated.') {
       const warnings = result.warnings || [];
-      if (warnings.length) showScheduleNotice(`Some work could not fit: ${warnings.slice(0, 2).join(' ')}`);
+      if (result.deadline_shortfall_minutes > 0) showScheduleNotice(
+        `Deadline risk: ${result.deadline_shortfall_minutes} minutes could not fit before the due date. ${warnings.slice(0, 2).join(' ')}`,
+        true);
+      else if (warnings.length) showScheduleNotice(`Some work could not fit: ${warnings.slice(0, 2).join(' ')}`);
       else if (!result.schedule?.length) showScheduleNotice('No sessions were scheduled. Add pending tasks or check your available times.');
       else showScheduleNotice(successMessage);
     }
 
-    async function generateSchedule(preferences) {
+    async function generateSchedule(preferences, releaseIds) {
       const now = new Date();
       return fetchJSON('/api/schedule/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ today: toDateStr(now), now_minutes: now.getHours() * 60 + now.getMinutes(),
-          ...(preferences ? { preferences } : {}) })
+          ...(preferences ? { preferences } : {}), ...(releaseIds ? { release_ids: releaseIds } : {}) })
       });
+    }
+
+    async function replanPinnedSession(idsText) {
+      if (!confirm('Allow this pinned session to move when the future schedule is rebuilt?')) return;
+      const ids = String(idsText).split(',').map(Number);
+      try {
+        const result = await generateSchedule(undefined, ids);
+        if (!result?.success) { showScheduleNotice(result?.error || 'Could not replan this session.', true); return; }
+        await loadSchedule();
+        renderWeeklyView();
+        showGenerationWarnings(result, 'Pinned session released and future schedule rebuilt.');
+      } catch (error) {
+        showScheduleNotice('Could not reach the server. Please try again.', true);
+      }
     }
 
     function copyDefaultsToDays(field = 'all') {
@@ -875,6 +892,8 @@
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       const todayStr = toDateStr(today);
+      const clockNow = new Date();
+      const nowHHMM = `${String(clockNow.getHours()).padStart(2, '0')}:${String(clockNow.getMinutes()).padStart(2, '0')}`;
 
       const windowEnd = new Date(start);
       windowEnd.setDate(start.getDate() + 6);
@@ -964,6 +983,12 @@
                       </button>
                     </div>
                   </div>
+                  ${s.items.every(i => i.fixed) && !s.items.some(i => i.completed || i.task_status === 'Completed')
+                    ? (s.date > todayStr || (s.date === todayStr && s.start_time > nowHHMM)
+                      ? `<button type="button" onclick="replanPinnedSession('${s.items.map(i => i.id).join(',')}')" title="Release this manually fixed session and rebuild future sessions" class="text-[10px] font-semibold text-amber-700 text-left pl-1">📌 Pinned · Replan</button>`
+                      : '<span class="text-[10px] font-semibold text-slate-400 pl-1">📌 Pinned · already started</span>')
+                    : (day.isToday && s.start_time <= nowHHMM
+                      ? '<span class="text-[10px] font-semibold text-slate-400 pl-1">Already started · kept</span>' : '')}
                   <a href="tasks.html?task_id=${(s.items.find(i => i.task_status !== 'Completed') || s).task_id}${sessionMinutes(s.start_time, s.end_time) ? `&minutes=${sessionMinutes(s.start_time, s.end_time)}` : ''}" class="block p-3 rounded-xl bg-white border border-slate-200 hover:border-blue-300 shadow-xs hover:shadow-sm transition group min-h-[72px] flex flex-col justify-between" style="border-left: 3px solid ${courseColor(s)}">
                     <div>
                       <h4 class="text-xs font-bold text-slate-900 group-hover:text-blue-600 leading-snug transition">${escapeHtml(s.material_name ? s.material_name.replace(/\.pdf$/i, '') : s.items.map(i => i.title).join(' + '))}</h4>
@@ -971,6 +996,7 @@
                         <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color:${courseColor(s)}"></span>
                         ${escapeHtml(s.course_icon || '📘')} ${escapeHtml(s.course_name || '')}
                       </p>
+                      ${s.items.some(i => i.deadline) ? `<p class="text-[10px] font-semibold text-amber-700 mt-1">Finish before ${escapeHtml(s.items.map(i => i.deadline).filter(Boolean).sort()[0])}</p>` : ''}
                     </div>
                     <div class="mt-2 flex items-center justify-between text-[9px] font-semibold text-slate-400 pt-1.5 border-t border-slate-100">
                       <span>${sessionPagesLabel(s.items)}</span>
@@ -1002,6 +1028,16 @@
       }
 
       renderWeeklyView();
+      // A deployment can change the session length rule while old flexible
+      // rows remain stored. Refresh those once on opening the schedule.
+      const now = new Date();
+      const todayKey = toDateStr(now);
+      const timeKey = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      if (preferencesCache && scheduleCache.some(s => !s.fixed && !s.completed &&
+          (s.date > todayKey || (s.date === todayKey && s.start_time > timeKey)) &&
+          sessionMinutes(s.start_time, s.end_time) !== Number(preferencesCache.session_length))) {
+        await handleRegenerateWeek();
+      }
     });
   </script>
 </body>

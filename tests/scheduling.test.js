@@ -83,12 +83,12 @@ test('a dinner split leaving only slivers keeps the original window', () => {
     ]);
 });
 
-test('slots only fall on study days, for 14 days from today', () => {
+test('slots only fall on study days, for 90 days from today', () => {
     const { slots, dateByDayIndex } = buildSlotsAndDateMap(prefs(), { today: MONDAY, nowMinutes: 0 });
     const labels = new Set(slots.map((s) => s.dayLabel));
     assert.deepEqual([...labels].sort(), ['Friday', 'Monday', 'Thursday', 'Tuesday', 'Wednesday']);
-    assert.equal(slots.filter((s) => s.dayIndex >= 0).length, 10); // two working weeks
-    assert.ok(slots.every((s) => s.dayIndex >= -1 && s.dayIndex < 14));
+    assert.equal(slots.filter((s) => s.dayIndex >= 0).length, 65); // weekdays in 90 days
+    assert.ok(slots.every((s) => s.dayIndex >= -1 && s.dayIndex < 90));
     assert.equal(dateByDayIndex.get(0), '2026-11-30');
     assert.equal(dateByDayIndex.get(-1), '2026-11-29');
     assert.equal(dateByDayIndex.get(13), '2026-12-13');
@@ -197,11 +197,11 @@ test("after midnight, the rest of last night's window is still offered", () => {
 });
 
 test('days until a deadline count calendar days from today', () => {
-    assert.equal(daysUntil(null, MONDAY), 30); // no deadline: not urgent
+    assert.equal(daysUntil(null, MONDAY), 10000); // no deadline sorts after dated work
     assert.equal(daysUntil('2026-12-03', MONDAY), 3);
     assert.equal(daysUntil('2026-12-03T23:59:00Z', MONDAY), 3);
     assert.equal(daysUntil('2026-11-28', MONDAY), -2); // overdue
-    assert.equal(daysUntil('not a date', MONDAY), 30);
+    assert.equal(daysUntil('not a date', MONDAY), 10000);
 });
 
 test('remaining work drops held minutes and continues a PDF after the last held page', () => {

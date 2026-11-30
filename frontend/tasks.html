@@ -344,6 +344,7 @@
           <input type="checkbox" id="editTaskRegenerate" class="w-4 h-4 accent-blue-600 cursor-pointer" checked>
           Update my schedule with these changes
         </label>
+        <p class="text-[11px] text-slate-500">Changing a deadline always updates the schedule.</p>
         <p id="editTaskError" class="hidden text-xs text-red-600 font-medium"></p>
       </div>
 
@@ -1404,8 +1405,8 @@
         }
 
         closeAddTaskModal();
-        await loadTasks();
-        renderTasks();
+        if (deadline) await regenerateSchedule();
+        else { await loadTasks(); renderTasks(); }
       } catch (err) {
         errorEl.textContent = err.message || 'Something went wrong adding the task.';
         errorEl.classList.remove('hidden');
@@ -1423,6 +1424,7 @@
     // The priority the edit form opened with - only sent back if the user
     // actually changed it (see submitEditTask()).
     let editingInitialPriority = null;
+    let editingInitialDeadline = null;
     // Set when the user clicked Remove on the task's attached PDF (applied on save).
     let editingRemoveAttachment = false;
 
@@ -1460,6 +1462,9 @@
         });
         if (!data || data.success === false) {
           alert('Could not regenerate the schedule: ' + ((data && data.error) || 'please try again.'));
+        } else if (data.deadline_shortfall_minutes > 0) {
+          alert(`Deadline risk: ${data.deadline_shortfall_minutes} study minutes could not fit before their due dates.\n\n` +
+            (data.warnings || []).slice(0, 3).join('\n'));
         } else if (data.warnings && data.warnings.length) {
           alert(`Schedule updated, but ${data.warnings.length} session(s) didn't fit into your study hours:\n\n` +
             data.warnings.slice(0, 3).join('\n'));
@@ -1501,6 +1506,7 @@
       document.getElementById('editTaskMinutes').value = task.estimated_minutes || 30;
       document.getElementById('editTaskPriority').value = priorityLabelForNumber(task.priority);
       editingInitialPriority = document.getElementById('editTaskPriority').value;
+      editingInitialDeadline = task.deadline || null;
       document.getElementById('editTaskRegenerate').checked = true;
       // Only the user's own tasks can have an attached PDF.
       editingRemoveAttachment = false;
@@ -1569,7 +1575,7 @@
           await fetch(`/api/tasks/${editingTaskId}/attachment`, { method: 'DELETE' });
         }
 
-        const regenerate = document.getElementById('editTaskRegenerate').checked;
+        const regenerate = document.getElementById('editTaskRegenerate').checked || deadline !== editingInitialDeadline;
         closeEditTaskModal();
         if (regenerate) {
           await regenerateSchedule();

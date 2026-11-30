@@ -39,6 +39,7 @@ struct SchedulerConfig {
     int sessionLengthMinutes;
     int breakLengthMinutes;
     int maxDailyMinutes;        // study minutes per day, breaks excluded
+    int planningDays;
 };
 
 // One task's share of one session; a session covering several tasks yields several.
@@ -76,6 +77,8 @@ public:
     std::vector<ScheduledSession> generateSchedule() {
         std::vector<ScheduledSession> schedule;
         unscheduledWarnings_.clear();
+        unscheduledMinutes_ = 0;
+        deadlineShortfallMinutes_ = 0;
 
         const int sessionLength = config_.sessionLengthMinutes;
         if (sessionLength <= 0) {
@@ -120,12 +123,17 @@ public:
             int slotIdx = chainBlocked[planned.chain]
                 ? -1
                 : findAvailableSlot(remainingSlots, dailyUsedMinutes, planned.minutes,
-                                    chainMinDay[planned.chain], chainMinStart[planned.chain]);
+                                    chainMinDay[planned.chain], chainMinStart[planned.chain], planned.deadline);
             if (slotIdx == -1) {
                 chainBlocked[planned.chain] = true;
+                const bool due = planned.deadline < kNoDeadline;
+                const bool insideHorizon = due && planned.deadline <= config_.planningDays;
+                unscheduledMinutes_ += planned.minutes;
+                if (insideHorizon) deadlineShortfallMinutes_ += planned.minutes;
                 unscheduledWarnings_.push_back(
-                    "Could not find room for a " + std::to_string(planned.minutes) +
-                    "-minute session covering " + describeSession(planned));
+                    "Could not fit a " + std::to_string(planned.minutes) +
+                    "-minute session covering " + describeSession(planned) +
+                    (insideHorizon ? " before its deadline" : " within the planning window"));
                 continue;
             }
 
@@ -147,6 +155,8 @@ public:
     }
 
     const std::vector<std::string>& unscheduledWarnings() const { return unscheduledWarnings_; }
+    int unscheduledMinutes() const { return unscheduledMinutes_; }
+    int deadlineShortfallMinutes() const { return deadlineShortfallMinutes_; }
 
 private:
     // One task's share of a planned session.
@@ -197,8 +207,8 @@ private:
         return streams;
     }
 
-    // Chains are studied one after another: a course's PDFs in upload order; any
-    // other stream is a chain of its own.
+    // A course's PDFs normally follow upload order, but a nearer deadline
+    // moves that PDF ahead. Pages within each PDF always remain in order.
     std::vector<std::vector<int>> buildChains(const std::vector<std::vector<int>>& streams) const {
         std::vector<std::vector<int>> chains;
         std::map<std::string, size_t> chainByCourse;
@@ -220,6 +230,12 @@ private:
 
         for (std::vector<int>& chain : chains) {
             std::stable_sort(chain.begin(), chain.end(), [&](int a, int b) {
+                auto due = [&](int stream) {
+                    int deadline = kNoDeadline;
+                    for (int taskIndex : streams[stream]) deadline = std::min(deadline, tasks_[taskIndex].deadlineDayIndex);
+                    return deadline;
+                };
+                if (due(a) != due(b)) return due(a) < due(b);
                 return materialLess(tasks_[streams[a].front()].materialId, tasks_[streams[b].front()].materialId);
             });
         }
@@ -338,16 +354,15 @@ private:
     // Shortest partial-page share of a session that is still listed.
     static constexpr long long kMinPieceMinutes = 10;
 
-    // Work due within this many days gets extra turns.
-    static constexpr int kUrgentDays = 3;
+    static constexpr int kNoDeadline = 10000;
 
     // Whole pages of a task done at scaled position `at` (rounded half up).
     static int pageOffsetAt(long long at, long long begin, long long length, int pageCount) {
         return static_cast<int>((2 * (at - begin) * pageCount + length) / (2 * length));
     }
 
-    // Courses take turns, longest-waiting first; work due within kUrgentDays goes first
-    // (closest deadline first). Each chain's own sessions stay in order.
+    // Earliest deadline wins; course rotation and task score break ties.
+    // Each chain's own sessions stay in order.
     std::vector<PlannedSession> mergeChains(std::vector<std::vector<PlannedSession>>& chains,
                                             const std::vector<std::string>& chainCourse) const {
         std::vector<std::vector<double>> score(chains.size());
@@ -374,9 +389,7 @@ private:
 
         auto better = [&](size_t a, size_t b) {
             const int dueA = dueBy[a][next[a]], dueB = dueBy[b][next[b]];
-            const bool urgentA = dueA <= kUrgentDays, urgentB = dueB <= kUrgentDays;
-            if (urgentA != urgentB) return urgentA;
-            if (urgentA && dueA != dueB) return dueA < dueB;
+            if (dueA != dueB) return dueA < dueB;
             const long long turnA = turnOf(a), turnB = turnOf(b);
             if (turnA != turnB) return turnA < turnB;
             return score[a][next[a]] > score[b][next[b]];
@@ -391,7 +404,9 @@ private:
             }
             if (pick == -1) break;
             lastTurn[chainCourse[pick]] = turn;
+            const int effectiveDeadline = dueBy[pick][next[pick]];
             ordered.push_back(std::move(chains[pick][next[pick]++]));
+            ordered.back().deadline = effectiveDeadline;
         }
         return ordered;
     }
@@ -401,10 +416,15 @@ private:
     // every block stays the assigned session duration (or an exact last remainder).
     int findAvailableSlot(const std::vector<TimeSlot>& slots,
                            const std::map<int, int>& dailyUsedMinutes,
-                           int neededMinutes, int minDay, int minStart) const {
+                           int neededMinutes, int minDay, int minStart, int deadlineDayIndex) const {
         for (int i = 0; i < static_cast<int>(slots.size()); ++i) {
             const TimeSlot& slot = slots[i];
             if (slot.dayIndex < minDay || (slot.dayIndex == minDay && slot.startMinutes < minStart)) continue;
+            // A date-only deadline means all work must end before that date.
+            // An overnight slot on the previous day may not cross midnight.
+            if (deadlineDayIndex < kNoDeadline &&
+                (slot.dayIndex >= deadlineDayIndex ||
+                 (slot.dayIndex == deadlineDayIndex - 1 && slot.startMinutes + neededMinutes > 1440))) continue;
 
             int usedToday = 0;
             auto it = dailyUsedMinutes.find(slot.dayIndex);
@@ -462,6 +482,8 @@ private:
     std::vector<TimeSlot> availableSlots_;
     SchedulerConfig config_;
     std::vector<std::string> unscheduledWarnings_;
+    int unscheduledMinutes_ = 0;
+    int deadlineShortfallMinutes_ = 0;
 };
 
 static std::vector<std::string> splitPipeDelimited(const std::string& line) {
@@ -482,11 +504,10 @@ static std::string trimLineEndings(const std::string& rawLine) {
     return line;
 }
 
-// stdin: CONFIG|len|break|dailyMax, TASK|id|name|min|prio|due|diff|p1|p2|material|exact|course, SLOT|label|day|start|end
+// stdin: CONFIG|len|break|dailyMax|planningDays, TASK|id|name|min|prio|due|diff|p1|p2|material|exact|course, SLOT|label|day|start|end|target
 // stdout: one key=value line per session piece, then warning= lines for sessions that didn't fit.
 int main() {
-    SchedulerConfig config{50, 10,
-                            120};
+    SchedulerConfig config{50, 10, 120, 90};
     std::vector<Task> tasks;
     std::vector<TimeSlot> slots;
 
@@ -503,6 +524,7 @@ int main() {
                 config.sessionLengthMinutes = std::stoi(fields[1]);
                 config.breakLengthMinutes = std::stoi(fields[2]);
                 config.maxDailyMinutes = std::stoi(fields[3]);
+                if (fields.size() >= 5) config.planningDays = std::stoi(fields[4]);
             } else if (fields[0] == "TASK" && fields.size() >= 9) {
                 Task task;
                 task.id = fields[1];
@@ -551,6 +573,8 @@ int main() {
     for (const auto& warning : scheduler.unscheduledWarnings()) {
         std::cout << "warning=" << warning << "\n";
     }
+    std::cout << "unscheduled_minutes=" << scheduler.unscheduledMinutes() << "\n";
+    std::cout << "deadline_shortfall_minutes=" << scheduler.deadlineShortfallMinutes() << "\n";
 
     std::cerr << "scheduler: scheduled " << schedule.size() << " session piece(s) from "
                << tasks.size() << " task(s) into " << slots.size() << " slot(s)\n";

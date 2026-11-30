@@ -52,10 +52,11 @@ test.after(async () => {
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
 });
 
-async function generate(preferences) {
+async function generate(preferences, releaseIds) {
   const response = await fetch(`${base}/api/schedule/generate`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ today: '2026-11-30', now_minutes: 0, preferences })
+    body: JSON.stringify({ today: '2026-11-30', now_minutes: 0, preferences,
+      ...(releaseIds ? { release_ids: releaseIds } : {}) })
   });
   return { status: response.status, body: await response.json() };
 }
@@ -101,4 +102,23 @@ test('changing session length rebuilds future unfixed blocks to the new duration
   const rows = await db.prepare(`SELECT start_time, end_time FROM schedules WHERE task_id = 2`).all();
   assert.equal(rows.length, 1);
   assert.equal(rows[0].end_time, '10:00');
+});
+
+test('a future pinned block can be released and replanned', async () => {
+  const old = await db.prepare(`SELECT id FROM schedules WHERE task_id = 2`).get();
+  await db.prepare(`UPDATE schedules SET start_time = '09:00', end_time = '09:50', fixed = 1 WHERE id = ?`).run(old.id);
+  const result = await generate({ ...settings, day_schedule: { ...settings.day_schedule,
+    Monday: { windows: [{ start: '10:00', end: '12:00' }], target_minutes: 60 } } }, [old.id]);
+  assert.equal(result.status, 200);
+  const rows = await db.prepare(`SELECT start_time, end_time, fixed FROM schedules WHERE task_id = 2`).all();
+  assert.deepEqual(rows.map(row => [row.start_time, row.end_time, row.fixed]), [['10:00', '10:50', 0]]);
+});
+
+test('a pinned block on its due date is reported as a deadline risk', async () => {
+  await db.prepare(`UPDATE tasks SET deadline = '2026-12-01' WHERE id = 2`).run();
+  await db.prepare(`UPDATE schedules SET date = '2026-12-01', start_time = '10:10', end_time = '11:00', fixed = 1 WHERE task_id = 2`).run();
+  const result = await generate(settings);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.deadline_shortfall_minutes, 50);
+  assert.match(result.body.warnings.join(' '), /on or after its deadline/i);
 });
