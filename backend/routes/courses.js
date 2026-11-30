@@ -18,6 +18,8 @@ const DEFAULT_COLOR_PALETTE = [
 ];
 
 const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+const ICONS = new Set(['📘', '💻', '📐', '🌐', '🔬', '📊', '📖']);
+const iconOf = (value) => ICONS.has(value) ? value : '📘';
 
 function normalizeColor(input) {
     const value = String(input || '').trim();
@@ -37,7 +39,7 @@ router.get('/', async (req, res) => {
         const userId = req.user.id;
 
         const courses = await db.prepare(`
-            SELECT id, user_id, name, color
+            SELECT id, user_id, name, color, icon
             FROM courses
             WHERE user_id = ?
             ORDER BY id ASC
@@ -85,12 +87,12 @@ router.post('/', async (req, res) => {
         }
 
         const result = await db.prepare(`
-            INSERT INTO courses (user_id, name, color)
-            VALUES (?, ?, ?)
-        `).run(userId, name.trim(), color);
+            INSERT INTO courses (user_id, name, color, icon)
+            VALUES (?, ?, ?, ?)
+        `).run(userId, name.trim(), color, iconOf(req.body.icon));
 
         const newCourse = await db.prepare(`
-            SELECT id, user_id, name, color
+            SELECT id, user_id, name, color, icon
             FROM courses
             WHERE id = ?
         `).get(result.lastInsertRowid);
@@ -124,7 +126,7 @@ router.put('/:id', async (req, res) => {
         }
 
         const course = await db.prepare(`
-            SELECT id, user_id, name, color FROM courses WHERE id = ?
+            SELECT id, user_id, name, color, icon FROM courses WHERE id = ?
         `).get(courseId);
 
         // Same 404 whether the course doesn't exist or just isn't this
@@ -149,12 +151,13 @@ router.put('/:id', async (req, res) => {
             }
         }
 
+        const icon = req.body.icon === undefined ? course.icon : iconOf(req.body.icon);
         await db.prepare(`
-            UPDATE courses SET name = ?, color = ? WHERE id = ?
-        `).run(name, color, courseId);
+            UPDATE courses SET name = ?, color = ?, icon = ? WHERE id = ?
+        `).run(name, color, icon, courseId);
 
         const updated = await db.prepare(`
-            SELECT id, user_id, name, color FROM courses WHERE id = ?
+            SELECT id, user_id, name, color, icon FROM courses WHERE id = ?
         `).get(courseId);
 
         res.json({ success: true, message: 'Course updated successfully', course: updated });

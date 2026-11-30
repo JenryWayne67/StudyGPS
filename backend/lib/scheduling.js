@@ -31,6 +31,18 @@ function getDayWindow(preferences, dayLabel) {
     return { start: preferences.preferred_start, end: preferences.preferred_end };
 }
 
+function getDayWindows(preferences, dayLabel) {
+    const override = preferences.day_schedule && preferences.day_schedule[dayLabel];
+    if (override && Array.isArray(override.windows)) return override.windows;
+    return [getDayWindow(preferences, dayLabel)];
+}
+
+function getDayTarget(preferences, dayLabel) {
+    const override = preferences.day_schedule && preferences.day_schedule[dayLabel];
+    const value = override && override.target_minutes != null ? Number(override.target_minutes) : NaN;
+    return Number.isInteger(value) && value >= 0 ? value : preferences.max_daily_minutes;
+}
+
 // "HH:MM" -> minutes since midnight
 function timeToMinutes(hhmm) {
     const [h, m] = String(hhmm).split(':').map(Number);
@@ -146,16 +158,18 @@ function buildSlotsAndDateMap(preferences, clock) {
         return date;
     };
 
-    // A day's window in minutes (end past 1440 if it runs past midnight), or
-    // null for a day off.
-    const windowFor = (dayIndex) => {
+    // Each day may have several available windows and its own study target.
+    const windowsFor = (dayIndex) => {
         const dayLabel = dateFor(dayIndex).toLocaleDateString('en-US', { weekday: 'long' });
-        if (studyDays.size > 0 && !studyDays.has(dayLabel)) return null;
-        const hours = getDayWindow(preferences, dayLabel);
-        const start = timeToMinutes(hours.start);
-        let end = timeToMinutes(hours.end);
-        if (end < start) end += MINUTES_PER_DAY;
-        return { dayLabel, start, end };
+        if (!studyDays.has(dayLabel)) return [];
+        const target = getDayTarget(preferences, dayLabel);
+        if (target <= 0) return [];
+        return getDayWindows(preferences, dayLabel).map((hours) => {
+            const start = timeToMinutes(hours.start);
+            let end = timeToMinutes(hours.end);
+            if (end < start) end += MINUTES_PER_DAY;
+            return { dayLabel, start, end, target };
+        }).sort((a, b) => a.start - b.start);
     };
 
     const dateByDayIndex = new Map();
@@ -167,26 +181,22 @@ function buildSlotsAndDateMap(preferences, clock) {
     const slots = [];
 
     for (let dayIndex = -1; dayIndex < DAYS_TO_PLAN; dayIndex++) {
-        const window = windowFor(dayIndex);
-        if (!window) continue;
-        let { start, end } = window;
-
-        const next = windowFor(dayIndex + 1);
-        if (end > MINUTES_PER_DAY && next) end = Math.min(end, MINUTES_PER_DAY + next.start);
-
-        // What's already past: today before now, and all of yesterday's
-        // window up to now (after midnight).
-        const pastUntil = dayIndex === -1 ? MINUTES_PER_DAY + earliestToday : dayIndex === 0 ? earliestToday : 0;
-        start = Math.max(start, pastUntil);
-        if (end <= start) continue;
-
-        for (const seg of splitAroundLongBreak(start, end)) {
-            slots.push({
-                dayLabel: window.dayLabel,
-                dayIndex,
-                startMinutes: seg.startMinutes,
-                endMinutes: seg.endMinutes
-            });
+        for (const window of windowsFor(dayIndex)) {
+            let { start, end } = window;
+            const next = windowsFor(dayIndex + 1)[0];
+            if (end > MINUTES_PER_DAY && next) end = Math.min(end, MINUTES_PER_DAY + next.start);
+            const pastUntil = dayIndex === -1 ? MINUTES_PER_DAY + earliestToday : dayIndex === 0 ? earliestToday : 0;
+            start = Math.max(start, pastUntil);
+            if (end <= start) continue;
+            for (const seg of splitAroundLongBreak(start, end)) {
+                slots.push({
+                    dayLabel: window.dayLabel,
+                    dayIndex,
+                    startMinutes: seg.startMinutes,
+                    endMinutes: seg.endMinutes,
+                    dailyTarget: window.target
+                });
+            }
         }
     }
 
@@ -239,7 +249,7 @@ async function runScheduler({ preferences, tasks, slots, today }) {
     }
 
     for (const slot of slots) {
-        lines.push(['SLOT', engineField(slot.dayLabel), slot.dayIndex, slot.startMinutes, slot.endMinutes].join('|'));
+        lines.push(['SLOT', engineField(slot.dayLabel), slot.dayIndex, slot.startMinutes, slot.endMinutes, slot.dailyTarget ?? preferences.max_daily_minutes].join('|'));
     }
 
     const input = lines.join('\n') + '\n';
@@ -282,6 +292,8 @@ module.exports = {
     LONG_BREAK_END_MINUTES,
     parseDaySchedule,
     getDayWindow,
+    getDayWindows,
+    getDayTarget,
     timeToMinutes,
     minutesToTime,
     formatDate,

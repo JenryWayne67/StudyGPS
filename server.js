@@ -157,6 +157,9 @@ async function migrateExistingDatabase() {
   if (!scheduleColumnNames.includes('completed_at')) {
     await client.execute(`ALTER TABLE schedules ADD COLUMN completed_at TEXT`);
   }
+  if (!scheduleColumnNames.includes('fixed')) {
+    await client.execute(`ALTER TABLE schedules ADD COLUMN fixed INTEGER DEFAULT 0`);
+  }
 
   const taskCols = await client.execute(`PRAGMA table_info(tasks)`);
   if (!taskCols.rows.some((r) => r.name === 'completed_at')) {
@@ -202,6 +205,9 @@ async function migrateExistingDatabase() {
   if (!courseColumnNames.includes('color')) {
     await client.execute(`ALTER TABLE courses ADD COLUMN color TEXT`);
     console.log('Migrated: added courses.color column.');
+  }
+  if (!courseColumnNames.includes('icon')) {
+    await client.execute(`ALTER TABLE courses ADD COLUMN icon TEXT DEFAULT '📘'`);
   }
 
   // Backfill: materials uploaded before this change have their PDF bytes

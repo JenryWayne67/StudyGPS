@@ -333,7 +333,7 @@
           </div>
           <div>
             <h3 class="text-base font-bold text-slate-900">Edit Course</h3>
-            <p class="text-xs text-slate-400">Rename, recolor, or remove this course</p>
+            <p class="text-xs text-slate-400">Rename, change its icon or color, or remove it</p>
           </div>
         </div>
         <button type="button" onclick="closeEditCourseModal()" class="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center transition">
@@ -364,6 +364,8 @@
             <option value="#6366f1">🔷 Indigo</option>
           </select>
         </div>
+
+        <div><label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">Course Icon</label><select id="editCourseIcon" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm"><option>📘</option><option>💻</option><option>📐</option><option>🌐</option><option>🔬</option><option>📊</option><option>📖</option></select></div>
 
         <!-- Action buttons -->
         <div class="pt-3 flex items-center justify-between gap-2.5">
@@ -431,7 +433,7 @@
         // Populate select dropdown
         select.innerHTML = courses.map(c => `
           <option value="${c.id}" ${String(c.id) === String(currentVal) ? 'selected' : ''}>
-            📘 ${escapeHtml(c.name)}
+            ${escapeHtml(c.icon || '📘')} ${escapeHtml(c.name)}
           </option>
         `).join('');
 
@@ -454,7 +456,7 @@
                 }"
               >
                 <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background-color:${c.color || '#94a3b8'}"></span>
-                <span>${escapeHtml(c.name)}</span>
+                <span aria-hidden="true">${escapeHtml(c.icon || '📘')}</span><span>${escapeHtml(c.name)}</span>
               </button>
               <button
                 type="button"
@@ -495,15 +497,14 @@
       const name = document.getElementById('newCourseName').value.trim();
       if (!name) return;
 
-      // Note: the courses table stores name + color; course code/icon
-      // picked in this form are still cosmetic-only and aren't persisted.
       const color = document.getElementById('newCourseColor').value;
+      const icon = document.querySelector('input[name="course_icon"]:checked')?.value || '📘';
 
       try {
         const response = await fetch('/api/courses', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, color })
+          body: JSON.stringify({ name, color, icon })
         });
         const data = await response.json();
 
@@ -529,6 +530,7 @@
       editingCourseId = course.id;
       document.getElementById('editCourseName').value = course.name;
       document.getElementById('editCourseColor').value = course.color || '#3b82f6';
+      document.getElementById('editCourseIcon').value = course.icon || '📘';
       document.getElementById('editCourseError').classList.add('hidden');
       document.getElementById('editCourseModal').classList.remove('hidden');
     }
@@ -548,13 +550,14 @@
 
       const name = document.getElementById('editCourseName').value.trim();
       const color = document.getElementById('editCourseColor').value;
+      const icon = document.getElementById('editCourseIcon').value;
       if (!name) return;
 
       try {
         const response = await fetch(`/api/courses/${editingCourseId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, color })
+          body: JSON.stringify({ name, color, icon })
         });
         const data = await response.json();
 

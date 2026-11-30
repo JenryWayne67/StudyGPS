@@ -238,19 +238,19 @@
         </div>
       </div>
 
-      <!-- Preferences: one shared start/end window (real schema is one
-           window + a set of active days, not per-day custom hours) -->
+      <!-- Shared defaults and editable day-by-day availability. -->
       <div class="p-4 sm:p-5 overflow-y-auto space-y-5 flex-grow" id="modalDaysContainer">
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Start Time</label>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Default Start</label>
             <input type="time" id="prefStartTime" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
           <div>
-            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">End Time</label>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Default End</label>
             <input type="time" id="prefEndTime" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
         </div>
+        <button type="button" onclick="copyDefaultsToDays()" class="text-xs font-bold text-blue-600">Copy default times and target to all days</button>
 
         <div>
           <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Study Days</label>
@@ -258,6 +258,7 @@
             <!-- Day toggle chips rendered by script -->
           </div>
         </div>
+        <div><p class="text-xs font-bold text-slate-700 mb-1">Available times and study target by day</p><p class="text-[11px] text-slate-500 mb-2">Use 24-hour times. Separate windows with commas, for example 16:00-18:00, 20:00-22:00.</p><div id="perDayAvailability" class="space-y-2"></div></div>
 
         <div class="grid grid-cols-3 gap-3">
           <div>
@@ -269,7 +270,7 @@
             <input type="number" id="prefBreakLength" min="0" max="60" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
           <div>
-            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Daily Cap (hrs)</label>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Default Target (hrs)</label>
             <input type="number" id="prefMaxDaily" min="0.5" max="16" step="0.5" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
         </div>
@@ -412,7 +413,7 @@
         ? `<span class="text-slate-400 font-medium">No courses scheduled yet</span>`
         : entries.map(([key, name]) => `
             <span class="inline-flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-full" style="background-color:${courseColorMap[key]}"></span> ${escapeHtml(name)}
+              <span class="w-2.5 h-2.5 rounded-full" style="background-color:${courseColorMap[key]}"></span> ${escapeHtml((scheduleCache.find(s => courseKey(s) === key)?.course_icon) || '📘')} ${escapeHtml(name)}
             </span>
           `).join('');
 
@@ -556,6 +557,14 @@
         `;
       }).join('');
 
+      document.getElementById('perDayAvailability').innerHTML = DAYS_ALL.map(day => {
+        const entry = preferencesCache.day_schedule?.[day] || {};
+        const windows = entry.windows || [{ start: entry.start || preferencesCache.preferred_start || '18:00', end: entry.end || preferencesCache.preferred_end || '21:00' }];
+        const value = windows.map(w => `${w.start}-${w.end}`).join(', ');
+        const target = (entry.target_minutes ?? preferencesCache.max_daily_minutes ?? 120) / 60;
+        return `<div class="grid grid-cols-[5rem_1fr_5rem] gap-2 items-center text-xs"><label class="font-bold">${day.slice(0, 3)}</label><input data-windows="${day}" aria-label="${day} available times" value="${escapeHtml(value)}" class="border rounded-lg px-2 py-1.5 min-w-0"><input data-target="${day}" aria-label="${day} study target hours" type="number" min="0" max="16" step="0.25" value="${target}" class="border rounded-lg px-2 py-1.5"></div>`;
+      }).join('');
+
       document.getElementById('hoursModal').classList.remove('hidden');
     }
 
@@ -572,6 +581,17 @@
       document.getElementById('hoursModal').classList.add('hidden');
     }
 
+    function copyDefaultsToDays() {
+      const start = document.getElementById('prefStartTime').value;
+      const end = document.getElementById('prefEndTime').value;
+      const target = document.getElementById('prefMaxDaily').value;
+      if (!start || !end) return;
+      for (const day of DAYS_ALL) {
+        document.querySelector(`[data-windows="${day}"]`).value = `${start}-${end}`;
+        document.querySelector(`[data-target="${day}"]`).value = target;
+      }
+    }
+
     function applyModalPreset(type) {
       const presets = {
         evening: ['18:00', '21:00'],
@@ -582,6 +602,7 @@
       const [start, end] = presets[type] || presets.evening;
       document.getElementById('prefStartTime').value = start;
       document.getElementById('prefEndTime').value = end;
+      copyDefaultsToDays();
     }
 
     async function saveHoursModal() {
@@ -597,11 +618,28 @@
         max_daily_minutes: Math.round((Number(document.getElementById('prefMaxDaily').value) || 2) * 60)
       };
 
-      await fetchJSON('/api/preferences', {
+      body.day_schedule = {};
+      for (const day of DAYS_ALL) {
+        const raw = document.querySelector(`[data-windows="${day}"]`).value.trim();
+        const target = Number(document.querySelector(`[data-target="${day}"]`).value);
+        const parts = raw ? raw.split(',').map(s => s.trim()) : [];
+        if (parts.length > 4 || !Number.isFinite(target) || target < 0 || target > 16 || parts.some(s => !/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(s))) {
+          alert(`Check ${day}'s availability and target (up to four HH:MM-HH:MM windows).`);
+          return;
+        }
+        body.day_schedule[day] = {
+          windows: parts.map(s => { const [start, end] = s.split('-'); return { start, end }; }),
+          target_minutes: Math.round(target * 60)
+        };
+      }
+
+      const saved = await fetchJSON('/api/preferences', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
+
+      if (!saved?.success) { alert(saved?.error || 'Could not save availability.'); return; }
 
       preferencesCache = { ...preferencesCache, ...body };
       closeHoursModal();
@@ -712,17 +750,27 @@
       btn.textContent = 'Saving…';
 
       try {
-        for (const scheduleId of editingScheduleIds) {
-          const data = await fetchJSON(`/api/schedule/${scheduleId}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ date, start_time, end_time })
-          });
-          if (!data || data.success === false) {
-            errorEl.textContent = (data && data.error) || 'Could not save changes.';
-            errorEl.classList.remove('hidden');
-            return;
-          }
+        const now = new Date();
+        const move = { ids: editingScheduleIds, date, start_time, end_time, today: toDateStr(now), now_minutes: now.getHours() * 60 + now.getMinutes() };
+        const requestMove = preview => fetchJSON('/api/schedule/move', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...move, preview })
+        });
+        const preview = await requestMove(true);
+        if (!preview?.success) {
+          errorEl.textContent = preview?.error || 'Could not plan this move.';
+          errorEl.classList.remove('hidden');
+          return;
+        }
+        const affected = preview.changes.filter(c => !c.fixed && c.ids.some(id => {
+          const old = scheduleCache.find(s => s.id === id);
+          return old && (old.date !== c.date || old.start_time !== c.start_time || old.end_time !== c.end_time);
+        })).length;
+        if (!confirm(`Fix this session at ${date} ${start_time}–${end_time}? ${affected} other session(s) will move.`)) return;
+        const applied = await requestMove(false);
+        if (!applied?.success) {
+          errorEl.textContent = applied?.error || 'The schedule changed. Reload and try again.';
+          errorEl.classList.remove('hidden');
+          return;
         }
 
         closeEditSessionModal();
@@ -757,11 +805,15 @@
         // The browser's own date and time, so "today" and the times already
         // past are the user's, not the server's (it runs in another time zone).
         const now = new Date();
-        await fetchJSON('/api/schedule/generate', {
+        const result = await fetchJSON('/api/schedule/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ today: toDateStr(now), now_minutes: now.getHours() * 60 + now.getMinutes() })
         });
+        if (!result?.success) {
+          alert(result?.error || 'Could not recalculate the schedule.');
+          return;
+        }
         await loadSchedule();
         renderWeeklyView();
       } finally {
@@ -869,7 +921,7 @@
                       <h4 class="text-xs font-bold text-slate-900 group-hover:text-blue-600 leading-snug transition">${escapeHtml(s.material_name ? s.material_name.replace(/\.pdf$/i, '') : s.items.map(i => i.title).join(' + '))}</h4>
                       <p class="text-[10px] font-medium text-slate-500 mt-0.5 line-clamp-1 flex items-center gap-1">
                         <span class="w-1.5 h-1.5 rounded-full shrink-0" style="background-color:${courseColor(s)}"></span>
-                        ${escapeHtml(s.course_name || '')}
+                        ${escapeHtml(s.course_icon || '📘')} ${escapeHtml(s.course_name || '')}
                       </p>
                     </div>
                     <div class="mt-2 flex items-center justify-between text-[9px] font-semibold text-slate-400 pt-1.5 border-t border-slate-100">
