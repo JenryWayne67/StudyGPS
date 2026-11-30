@@ -88,7 +88,9 @@ async function weeklyProgress(db, userId, requestedWeek, now = new Date()) {
     const duration = Math.max(0, minutes(block.end_time) - minutes(block.start_time));
     plannedMinutes += duration;
     byDate.get(block.date).planned_minutes += duration;
-    block.due = isDue(block, currentDay, userClock.nowMinutes);
+    // A finished block belongs in the count immediately, even if the student
+    // completed it before its planned start time.
+    block.due = block.completed || isDue(block, currentDay, userClock.nowMinutes);
     if (block.due) {
       dueSessions++;
       if (block.completed) completedSessions++;
@@ -99,7 +101,8 @@ async function weeklyProgress(db, userId, requestedWeek, now = new Date()) {
   const oldCompleted = await db.prepare(`SELECT source_id AS id, completed_at FROM progress_task_history WHERE user_id = ? AND completed_at IS NOT NULL`).all(userId);
   const finished = new Set([...liveCompleted, ...oldCompleted].filter((r) => byDate.has(localDay(r.completed_at, timeZone))).map((r) => r.id));
   const dueSoon = await db.prepare(`SELECT COUNT(*) AS n FROM tasks t JOIN sections s ON s.id = t.section_id
-    JOIN courses c ON c.id = s.course_id WHERE c.user_id = ? AND t.status != 'Completed' AND t.deadline BETWEEN ? AND ?`).get(userId, currentDay, ymd(...currentDay.split('-').map(Number).map((n, i) => i === 2 ? n + 7 : n)));
+    JOIN courses c ON c.id = s.course_id LEFT JOIN materials m ON m.id = s.material_id
+    WHERE c.user_id = ? AND t.status != 'Completed' AND COALESCE(t.deadline, m.deadline) BETWEEN ? AND ?`).get(userId, currentDay, ymd(...currentDay.split('-').map(Number).map((n, i) => i === 2 ? n + 7 : n)));
   return { start, end, time_zone: timeZone, studied_minutes: studiedMinutes, planned_minutes: plannedMinutes,
     due_sessions: dueSessions, completed_sessions: completedSessions, tasks_finished: finished.size, due_soon: Number(dueSoon.n) || 0,
     daily, sessions, courses: [...courses].map(([name, studied_minutes]) => ({ name, studied_minutes })) };

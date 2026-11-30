@@ -49,3 +49,31 @@ test('weekly report keeps completed study and past plans after task regeneration
     client.close();
   }
 });
+
+test('an early completed block counts immediately and PDF deadlines appear as due soon', async () => {
+  const client = createClient({ url: 'file::memory:' });
+  try {
+    await client.executeMultiple(fs.readFileSync(path.join(__dirname, '../database/schema.sql'), 'utf8'));
+    await ensureProgressHistory(client);
+    const run = (sql, args = []) => client.execute({ sql, args });
+    await run(`INSERT INTO users (id, name, email) VALUES (1, 'Student', 'student@example.com')`);
+    await run(`INSERT INTO user_preferences (user_id, timezone) VALUES (1, 'UTC')`);
+    await run(`INSERT INTO courses (id, user_id, name) VALUES (1, 1, 'Biology')`);
+    await run(`INSERT INTO materials (id, course_id, filename, deadline) VALUES (1, 1, 'cells.pdf', '2026-12-04')`);
+    await run(`INSERT INTO sections (id, course_id, material_id, title) VALUES (1, 1, 1, 'Cells')`);
+    await run(`INSERT INTO tasks (id, section_id, status) VALUES (1, 1, 'In Progress')`);
+    await run(`INSERT INTO schedules (id, task_id, date, start_time, end_time, completed, completed_at)
+      VALUES (1, 1, '2026-12-01', '18:00', '19:00', 1, '2026-12-01T12:00:00Z')`);
+    await run(`INSERT INTO schedules (id, task_id, date, start_time, end_time, completed)
+      VALUES (2, 1, '2026-12-01', '20:00', '21:00', 0)`);
+    const db = { prepare: (sql) => ({ get: async (...args) => (await run(sql, args)).rows[0], all: async (...args) => (await run(sql, args)).rows }) };
+    const report = await weeklyProgress(db, 1, '2026-11-30', new Date('2026-12-01T12:01:00Z'));
+    assert.equal(report.completed_sessions, 1);
+    assert.equal(report.due_sessions, 1);
+    assert.equal(report.due_soon, 1);
+    assert.equal(report.sessions.find(s => s.start_time === '18:00').due, true);
+    assert.equal(report.sessions.find(s => s.start_time === '20:00').due, false);
+  } finally {
+    client.close();
+  }
+});
