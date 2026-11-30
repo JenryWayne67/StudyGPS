@@ -104,11 +104,13 @@ const MIN_USABLE_SEGMENT_MINUTES = 30; // a sliver shorter than this isn't worth
 
 function splitAroundLongBreak(startMinutes, endMinutes) {
     // Only carve out a dinner break when the window genuinely SPANS it -
-    // starts at/before 6:00pm AND runs past 7:30pm. A window that starts
-    // later than 6:00pm (e.g. the weekday 6:30pm-10:00pm case) means
-    // dinner already happened before study time even begins, so there's
-    // nothing to split out of it.
-    const spansBreak = startMinutes <= LONG_BREAK_START_MINUTES && endMinutes >= LONG_BREAK_END_MINUTES;
+    // usable study time before 6:00pm AND after 7:30pm. A 3-hour evening
+    // window that starts at 6:00pm (18:00-21:00) is the study block the
+    // user offered, not a long afternoon that happens to include dinner;
+    // splitting that used to throw away 90 minutes and postpone work.
+    const beforeMinutes = LONG_BREAK_START_MINUTES - startMinutes;
+    const afterMinutes = endMinutes - LONG_BREAK_END_MINUTES;
+    const spansBreak = beforeMinutes >= MIN_USABLE_SEGMENT_MINUTES && afterMinutes >= MIN_USABLE_SEGMENT_MINUTES;
     if (!spansBreak) {
         return [{ startMinutes, endMinutes }];
     }

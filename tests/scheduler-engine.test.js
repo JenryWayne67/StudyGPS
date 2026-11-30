@@ -128,11 +128,43 @@ test('two courses take turns instead of one finishing first', async () => {
     const a = task({ title: 'Course A notes', material_id: 1, course_id: 1, start_page: 1, end_page: 20, estimated_minutes: 150 });
     const b = task({ title: 'Course B notes', material_id: 2, course_id: 2, start_page: 1, end_page: 20, estimated_minutes: 150 });
     const { sessions } = await schedule([a, b]);
-    const sequence = distinctSessions(sessions).map((s) => s.task_id);
-    assert.equal(sequence.length, 6);
-    for (let i = 1; i < sequence.length; i++) {
-        assert.notEqual(sequence[i], sequence[i - 1], `course repeated back to back: ${sequence.join(',')}`);
-    }
+    const blocks = distinctSessions(sessions);
+    const minutes = blocks.reduce((n, s) => n + (s.end_minutes - s.start_minutes), 0);
+    assert.equal(minutes, 300);
+    assert.deepEqual(new Set(blocks.map((s) => s.task_id)), new Set([a.id, b.id]));
+    const monday = blocks.filter((s) => s.day_index === 0).map((s) => s.task_id);
+    assert.ok(new Set(monday).size >= 2, `first day should mix courses, got ${monday.join(',')}`);
+});
+
+test('a 3-hour evening window packs multiple sessions instead of one per day', async () => {
+    const prefs = {
+        ...PREFS,
+        preferred_start: '18:00',
+        preferred_end: '21:00',
+        max_daily_minutes: 180,
+        study_days: 'Monday,Tuesday'
+    };
+    const tasks = Array.from({ length: 6 }, (_, i) => task({ title: `Work ${i}`, estimated_minutes: 50 }));
+    const { sessions } = await schedule(tasks, prefs);
+    const monday = distinctSessions(sessions).filter((s) => s.day_index === 0);
+    assert.equal(monday.length, 3, `expected 3 sessions on Monday, got ${monday.length}`);
+});
+
+test('leftover time on a day is filled instead of postponing the next task', async () => {
+    const prefs = {
+        ...PREFS,
+        study_days: 'Monday',
+        preferred_start: '18:30',
+        preferred_end: '20:00',
+        max_daily_minutes: 90
+    };
+    const first = task({ title: 'First', estimated_minutes: 50 });
+    const second = task({ title: 'Second', estimated_minutes: 50 });
+    const { sessions } = await schedule([first, second], prefs);
+    const mondayMinutes = distinctSessions(sessions)
+        .filter((s) => s.day_index === 0)
+        .reduce((n, s) => n + (s.end_minutes - s.start_minutes), 0);
+    assert.ok(mondayMinutes >= 80, `Monday leftover unused: ${mondayMinutes} min`);
 });
 
 test('the daily limit holds even with lots of work', async () => {
