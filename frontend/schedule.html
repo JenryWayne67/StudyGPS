@@ -116,11 +116,12 @@
                 Current
               </button>
             </div>
-            <button onclick="openHoursModal()" class="btn btn-secondary btn-sm flex items-center gap-1.5 py-2 cursor-pointer shadow-xs">
+            <button type="button" onclick="openHoursModal()" class="btn btn-secondary btn-sm flex items-center gap-1.5 py-2 cursor-pointer shadow-xs">
               <span>⚙️</span> Customize Study Hours
             </button>
           </div>
         </div>
+        <p id="scheduleNotice" role="status" class="text-xs font-semibold hidden"></p>
 
         <!-- 7-DAY ROLLING GRID: today + the next 6 days, every day of the
              week (weekends included, so a catch-up session placed there is
@@ -208,7 +209,7 @@
           </div>
           <div>
             <h3 class="font-bold text-slate-900 text-base">Customize Daily Study Hours</h3>
-            <p class="text-[11px] text-slate-500 font-medium">Set any start and end time (AM/PM) for each day of the week</p>
+            <p class="text-[11px] text-slate-500 font-medium">Set available times and a study target for each day</p>
           </div>
         </div>
         <button onclick="closeHoursModal()" class="w-8 h-8 rounded-xl hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center font-bold text-base transition">
@@ -238,16 +239,17 @@
         </div>
       </div>
 
-      <!-- Shared defaults and editable day-by-day availability. -->
+      <!-- Bulk values and editable day-by-day availability. -->
       <div class="p-4 sm:p-5 overflow-y-auto space-y-5 flex-grow" id="modalDaysContainer">
+        <p class="text-xs text-slate-600">Changing these values updates every day below. You can then edit individual days.</p>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Default Start</label>
-            <input type="time" id="prefStartTime" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">All Days Start</label>
+            <input type="time" id="prefStartTime" onchange="copyDefaultsToDays('times')" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
           <div>
-            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Default End</label>
-            <input type="time" id="prefEndTime" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">All Days End</label>
+            <input type="time" id="prefEndTime" onchange="copyDefaultsToDays('times')" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
         </div>
         <button type="button" onclick="copyDefaultsToDays()" class="text-xs font-bold text-blue-600">Copy default times and target to all days</button>
@@ -270,20 +272,19 @@
             <input type="number" id="prefBreakLength" min="0" max="60" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
           <div>
-            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Default Target (hrs)</label>
-            <input type="number" id="prefMaxDaily" min="0.5" max="16" step="0.5" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">All Days Target (hrs)</label>
+            <input type="number" id="prefMaxDaily" min="0.5" max="16" step="0.5" onchange="copyDefaultsToDays('target')" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
           </div>
         </div>
       </div>
 
       <!-- Modal Footer -->
-      <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-3">
-        <button type="button" onclick="closeHoursModal()" class="px-4 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl transition">
-          Cancel
-        </button>
-        <button type="button" onclick="saveHoursModal()" class="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition">
-          Save & Recalculate Schedule
-        </button>
+      <div class="p-4 border-t border-slate-100 bg-slate-50 space-y-2">
+        <p id="hoursModalError" role="alert" class="text-xs font-semibold text-red-600 hidden"></p>
+        <div class="flex items-center justify-between gap-3">
+          <button type="button" onclick="closeHoursModal()" class="px-4 py-2 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold rounded-xl transition">Cancel</button>
+          <button type="button" id="saveHoursBtn" onclick="saveHoursModal()" class="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition">Save & Recalculate Schedule</button>
+        </div>
       </div>
 
     </div>
@@ -522,19 +523,22 @@
 
     async function loadPreferences() {
       const data = await fetchJSON('/api/preferences');
-      preferencesCache = data || {
-        study_days: 'Monday,Tuesday,Wednesday,Thursday,Friday',
-        preferred_start: '18:00', preferred_end: '21:00',
-        session_length: 50, break_length: 10, max_daily_minutes: 120
-      };
+      if (!data?.success) throw new Error(data?.error || 'Could not load study hours.');
+      preferencesCache = data;
     }
 
     async function loadSchedule() {
       const data = await fetchJSON('/api/schedule');
-      scheduleCache = (data && data.schedule) || [];
+      if (!data?.success) throw new Error(data?.error || 'Could not load the schedule.');
+      scheduleCache = data.schedule || [];
     }
 
-    function openHoursModal() {
+    async function openHoursModal() {
+      if (!preferencesCache) {
+        try { await loadPreferences(); }
+        catch (error) { alert(error.message); return; }
+      }
+      document.getElementById('hoursModalError').classList.add('hidden');
       const studyDays = new Set((preferencesCache.study_days || '').split(',').map(d => d.trim()));
       document.getElementById('prefStartTime').value = preferencesCache.preferred_start || '18:00';
       document.getElementById('prefEndTime').value = preferencesCache.preferred_end || '21:00';
@@ -581,14 +585,43 @@
       document.getElementById('hoursModal').classList.add('hidden');
     }
 
-    function copyDefaultsToDays() {
+    function showHoursError(message) {
+      const error = document.getElementById('hoursModalError');
+      error.textContent = message;
+      error.classList.remove('hidden');
+    }
+
+    function showScheduleNotice(message, isError = false) {
+      const notice = document.getElementById('scheduleNotice');
+      notice.textContent = message;
+      notice.className = `text-xs font-semibold ${isError ? 'text-red-600' : 'text-amber-700'}`;
+    }
+
+    function showGenerationWarnings(result, successMessage = 'Schedule recalculated.') {
+      const warnings = result.warnings || [];
+      if (warnings.length) showScheduleNotice(`Some work could not fit: ${warnings.slice(0, 2).join(' ')}`);
+      else if (!result.schedule?.length) showScheduleNotice('No sessions were scheduled. Add pending tasks or check your available times.');
+      else showScheduleNotice(successMessage);
+    }
+
+    async function generateSchedule(preferences) {
+      const now = new Date();
+      return fetchJSON('/api/schedule/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ today: toDateStr(now), now_minutes: now.getHours() * 60 + now.getMinutes(),
+          ...(preferences ? { preferences } : {}) })
+      });
+    }
+
+    function copyDefaultsToDays(field = 'all') {
       const start = document.getElementById('prefStartTime').value;
       const end = document.getElementById('prefEndTime').value;
       const target = document.getElementById('prefMaxDaily').value;
       if (!start || !end) return;
       for (const day of DAYS_ALL) {
-        document.querySelector(`[data-windows="${day}"]`).value = `${start}-${end}`;
-        document.querySelector(`[data-target="${day}"]`).value = target;
+        if (field !== 'target') document.querySelector(`[data-windows="${day}"]`).value = `${start}-${end}`;
+        if (field !== 'times') document.querySelector(`[data-target="${day}"]`).value = target;
       }
     }
 
@@ -602,10 +635,13 @@
       const [start, end] = presets[type] || presets.evening;
       document.getElementById('prefStartTime').value = start;
       document.getElementById('prefEndTime').value = end;
-      copyDefaultsToDays();
+      copyDefaultsToDays('times');
     }
 
     async function saveHoursModal() {
+      const saveButton = document.getElementById('saveHoursBtn');
+      if (saveButton.disabled) return;
+      document.getElementById('hoursModalError').classList.add('hidden');
       const activeDays = Array.from(document.querySelectorAll('#prefDaysContainer button.bg-blue-600'))
         .map(btn => btn.dataset.day);
 
@@ -614,7 +650,7 @@
         preferred_start: document.getElementById('prefStartTime').value || '18:00',
         preferred_end: document.getElementById('prefEndTime').value || '21:00',
         session_length: Number(document.getElementById('prefSessionLength').value) || 50,
-        break_length: Number(document.getElementById('prefBreakLength').value) || 10,
+        break_length: Number(document.getElementById('prefBreakLength').value),
         max_daily_minutes: Math.round((Number(document.getElementById('prefMaxDaily').value) || 2) * 60)
       };
 
@@ -624,7 +660,7 @@
         const target = Number(document.querySelector(`[data-target="${day}"]`).value);
         const parts = raw ? raw.split(',').map(s => s.trim()) : [];
         if (parts.length > 4 || !Number.isFinite(target) || target < 0 || target > 16 || parts.some(s => !/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/.test(s))) {
-          alert(`Check ${day}'s availability and target (up to four HH:MM-HH:MM windows).`);
+          showHoursError(`Check ${day}'s availability and target (up to four HH:MM-HH:MM windows).`);
           return;
         }
         body.day_schedule[day] = {
@@ -633,17 +669,33 @@
         };
       }
 
-      const saved = await fetchJSON('/api/preferences', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-
-      if (!saved?.success) { alert(saved?.error || 'Could not save availability.'); return; }
-
-      preferencesCache = { ...preferencesCache, ...body };
-      closeHoursModal();
-      await handleRegenerateWeek(); // hours changed - recompute with the C++ engine
+      saveButton.disabled = true;
+      saveButton.textContent = 'Saving…';
+      let saved = false;
+      try {
+        const result = await generateSchedule(body);
+        if (!result?.success) { showHoursError(result?.error || 'Could not recalculate the schedule. Your hours were not saved.'); return; }
+        saved = true;
+        preferencesCache = { ...preferencesCache, ...result.preferences };
+        const before = scheduleCache.map(s => [s.task_id, s.date, s.start_time, s.end_time].join('|')).sort().join(';');
+        await loadSchedule();
+        const after = scheduleCache.map(s => [s.task_id, s.date, s.start_time, s.end_time].join('|')).sort().join(';');
+        renderWeeklyView();
+        showGenerationWarnings(result, before === after
+          ? 'Study hours saved. No future sessions needed moving.'
+          : 'Study hours saved and the schedule was updated.');
+        closeHoursModal();
+      } catch (error) {
+        if (saved) {
+          closeHoursModal();
+          showScheduleNotice('Hours and schedule were saved, but the page could not reload them. Refresh the page.', true);
+        } else {
+          showHoursError('Could not reach the server. Your hours were not saved. Please try again.');
+        }
+      } finally {
+        saveButton.disabled = false;
+        saveButton.textContent = 'Save & Recalculate Schedule';
+      }
     }
 
     // ---- Manual session-time editing: lets the user drag one scheduled
@@ -802,20 +854,16 @@
       btn.disabled = true;
 
       try {
-        // The browser's own date and time, so "today" and the times already
-        // past are the user's, not the server's (it runs in another time zone).
-        const now = new Date();
-        const result = await fetchJSON('/api/schedule/generate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ today: toDateStr(now), now_minutes: now.getHours() * 60 + now.getMinutes() })
-        });
+        const result = await generateSchedule();
         if (!result?.success) {
-          alert(result?.error || 'Could not recalculate the schedule.');
+          showScheduleNotice(result?.error || 'Could not recalculate the schedule.', true);
           return;
         }
         await loadSchedule();
         renderWeeklyView();
+        showGenerationWarnings(result);
+      } catch (error) {
+        showScheduleNotice('Could not reach the server. Please try again.', true);
       } finally {
         btn.innerHTML = originalText;
         btn.disabled = false;
@@ -940,8 +988,13 @@
     document.addEventListener('DOMContentLoaded', async () => {
       // The sign-in check and the page's data load at the same time rather
       // than one after the other - every request is a full server round trip.
-      const [authData] = await Promise.all([fetchJSON('/api/auth/me'), loadPreferences(), loadSchedule()]);
+      const [authResult, preferencesResult, scheduleResult] = await Promise.allSettled([
+        fetchJSON('/api/auth/me'), loadPreferences(), loadSchedule()
+      ]);
+      const authData = authResult.status === 'fulfilled' ? authResult.value : null;
       if (!authData) return;
+      if (preferencesResult.status === 'rejected') showScheduleNotice('Could not load study hours. Click Customize Study Hours to retry.', true);
+      if (scheduleResult.status === 'rejected') showScheduleNotice('Could not load the schedule. Please reload the page.', true);
       const user = authData.user;
       if (user) {
         document.getElementById('userName').textContent = user.name || 'Student';
