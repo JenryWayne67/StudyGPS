@@ -128,6 +128,7 @@ CREATE TABLE tasks (
     priority INTEGER DEFAULT 0,
     deadline TEXT,
     status TEXT DEFAULT 'Not Started',
+    completed_at TEXT,
     FOREIGN KEY (section_id) REFERENCES sections(id)
 );
 
@@ -142,6 +143,7 @@ CREATE TABLE schedules (
     end_page INTEGER,
     reminder_sent INTEGER DEFAULT 0, -- dedup flag for the email-reminder background check in server.js
     completed INTEGER DEFAULT 0, -- 1 once this scheduled session was finished (Complete Session / ticking its section on Tasks)
+    completed_at TEXT,
     FOREIGN KEY (task_id) REFERENCES tasks(id)
 );
 
@@ -155,6 +157,37 @@ CREATE TABLE study_sessions (
     end_time TEXT,
     completed INTEGER DEFAULT 0,
     FOREIGN KEY (task_id) REFERENCES tasks(id)
+);
+
+-- Durable snapshots for weekly reports when tasks or schedules are regenerated.
+CREATE TABLE progress_study_history (
+    source_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    course_name TEXT NOT NULL,
+    task_name TEXT NOT NULL,
+    actual_minutes INTEGER NOT NULL,
+    end_time TEXT
+);
+
+CREATE TABLE progress_schedule_history (
+    source_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    course_name TEXT NOT NULL,
+    task_name TEXT NOT NULL,
+    date TEXT NOT NULL,
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    completed INTEGER NOT NULL,
+    completed_at TEXT,
+    archived_at TEXT NOT NULL
+);
+
+CREATE TABLE progress_task_history (
+    source_id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    course_name TEXT NOT NULL,
+    task_name TEXT NOT NULL,
+    completed_at TEXT
 );
 
 -- ACTIVE STUDY TIMER - the one running/paused timer per user (see

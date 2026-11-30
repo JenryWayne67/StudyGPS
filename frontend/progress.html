@@ -112,28 +112,33 @@
 
       <!-- Section: This Week Stats -->
       <div>
-        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">This Week</h2>
+        <div class="flex items-center justify-between mb-3"><h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Weekly Review <span id="weekRange"></span></h2><div class="flex gap-2"><button id="previousWeek" class="btn btn-secondary" aria-label="Previous week">‹</button><button id="nextWeek" class="btn btn-secondary" aria-label="Next week">›</button></div></div>
         <div class="stats-grid">
           <div class="stat-card">
             <div class="stat-value" id="progTasks">8 / 12</div>
-            <div class="stat-label">Tasks Completed</div>
+            <div class="stat-label">Sessions completed / due</div>
           </div>
           <div class="stat-card">
             <div class="stat-value" id="progStudied">4h 30m</div>
-            <div class="stat-label">Time Studied</div>
+            <div class="stat-label">Time studied this week</div>
           </div>
           <div class="stat-card">
             <div class="stat-value text-blue-600" id="progCompletion">67%</div>
-            <div class="stat-label">Route Completion</div>
+            <div class="stat-label">Tasks finished this week</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-value text-amber-600" id="progDueSoon">0</div>
+            <div class="stat-label">Tasks due in 7 days</div>
           </div>
         </div>
       </div>
+      <p class="text-xs text-slate-500">Task completion dates are tracked from this update forward. Older completed tasks may not appear in a past week's “Tasks finished” count.</p>
 
       <!-- Section: Study Time Weekly Histogram Chart -->
 <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
   <div class="flex items-center justify-between">
     <h2 class="text-sm font-bold text-slate-900">Study Time Distribution</h2>
-    <span class="text-xs font-semibold text-slate-500">Hours per day</span>
+    <span class="text-xs font-semibold text-slate-500">Blue: planned · Green: studied</span>
   </div>
 
   <div class="pt-6 pb-2">
@@ -144,9 +149,11 @@
     </div>
   </div>
 </div>
+      <div id="weeklySessions" class="bg-white border border-slate-200 rounded-2xl p-6 text-sm text-slate-600"></div>
+      <div id="weeklyCourses" class="bg-white border border-slate-200 rounded-2xl p-6 text-sm text-slate-600"></div>
       <!-- Section: Course Progress -->
       <div class="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
-        <h2 class="text-sm font-bold text-slate-900">Course Progress</h2>
+        <h2 class="text-sm font-bold text-slate-900">Overall Course Progress</h2>
 
         <div class="space-y-4" id="courseProgressList">
           <!-- Rendered dynamically from /api/progress -->
@@ -156,7 +163,7 @@
         <div class="pt-4 border-t border-slate-100 flex items-center justify-between">
           <div class="flex items-center gap-2">
             <span class="text-base">🎯</span>
-            <span class="text-xs font-bold text-slate-700">Schedule Adherence</span>
+            <span class="text-xs font-bold text-slate-700">Overall tasks completed</span>
           </div>
           <span class="text-xs font-bold bg-blue-50 text-blue-700 px-3 py-1 rounded-full border border-blue-200" id="progAdherence">
             0%
@@ -237,9 +244,8 @@
       // The sign-in check and the page's data (step 1 below) load at the
       // same time rather than one after the other - every request is a full
       // round trip to the server.
-      const [authData, sessionsData, progressData] = await Promise.all([
+      const [authData, progressData] = await Promise.all([
         fetchJSON('/api/auth/me'),
-        fetchJSON('/api/study-sessions'),
         fetchJSON('/api/progress')
       ]);
       if (!authData) return; // fetchJSON already redirected to /login
@@ -249,17 +255,7 @@
         document.getElementById('avatarLetter').textContent = (currentUser.name ? currentUser.name.charAt(0) : 'S').toUpperCase();
       }
 
-      // ==========================================
-      // 1. GET STUDY SESSIONS (for the weekly chart) AND THE REAL
-      //    PROGRESS REPORT (for the top stats + course breakdown -
-      //    computed by cpp_engine/progressReport.exe from this user's
-      //    actual tasks, not the hardcoded demo numbers this page used
-      //    to show).
-      // ==========================================
-
-      if (!sessionsData || !progressData) return; // fetchJSON already redirected to /login
-
-      const sessions = sessionsData.sessions || [];
+      if (!progressData) return;
 
       if (!progressData.success) {
         throw new Error(progressData.error || 'Failed to load progress report');
@@ -268,39 +264,8 @@
       const { report, courses } = progressData;
 
 
-      // ==========================================
-      // 2. ONLY USE COMPLETED SESSIONS (for the weekly time-distribution
-      //    chart below - the top stats now come straight from `report`)
-      // ==========================================
-
-      // Every logged session counts, not only the ones marked "completed" -
-      // time spent on a task you haven't finished yet is still time studied,
-      // and it used to be missing from the chart entirely.
-      const loggedSessions = sessions;
-
-
-      // ==========================================
-      // 3. TOP STATISTICS - straight from the real report
-      // ==========================================
-
-      const hours = Math.floor(report.study_minutes / 60);
-      const minutes = report.study_minutes % 60;
-
-      const studiedDisplay = hours > 0
-        ? `${hours}h ${minutes}m`
-        : `${minutes}m`;
-
-      document.getElementById('progTasks').textContent =
-        `${report.tasks_completed} / ${report.tasks_total}`;
-
-      document.getElementById('progStudied').textContent =
-        studiedDisplay;
-
-      document.getElementById('progCompletion').textContent =
-        `${report.completion_rate}%`;
-
       document.getElementById('progAdherence').textContent =
-        `${report.schedule_adherence}%`;
+        `${report.tasks_completed} / ${report.tasks_total}`;
 
 
       // ==========================================
@@ -331,152 +296,76 @@
       }
 
 
-      // ==========================================
-      // 4. BUILD WEEKLY CHART
-      // ==========================================
-
-      const chart = document.getElementById('weeklyChart');
-
-      const days = [
-        { name: 'Mon', short: 'M' },
-        { name: 'Tue', short: 'T' },
-        { name: 'Wed', short: 'W' },
-        { name: 'Thu', short: 'T' },
-        { name: 'Fri', short: 'F' },
-        { name: 'Sat', short: 'S' },
-        { name: 'Sun', short: 'S' }
-      ];
-
-      // Create 7 empty days
-
-      const dailyMinutes = [0, 0, 0, 0, 0, 0, 0];
-
-
-      // Find the start of this week (Monday)
-
-      const today = new Date();
-
-      const currentDay = today.getDay();
-
-      const daysFromMonday =
-        currentDay === 0 ? 6 : currentDay - 1;
-
-      const monday = new Date(today);
-
-      monday.setHours(0, 0, 0, 0);
-      monday.setDate(today.getDate() - daysFromMonday);
-
-
-      // Put each session into the correct day
-
-      loggedSessions.forEach(session => {
-
-        if (!session.end_time) return;
-
-        const sessionDate = new Date(session.end_time);
-
-        if (isNaN(sessionDate.getTime())) return;
-
-
-        const sessionDay = sessionDate.getDay();
-
-        const sessionDaysFromMonday =
-          sessionDay === 0 ? 6 : sessionDay - 1;
-
-
-        // Check that the session belongs to this week
-
-        const sessionDateOnly = new Date(sessionDate);
-        sessionDateOnly.setHours(0, 0, 0, 0);
-
-        const diff =
-          Math.floor(
-            (sessionDateOnly - monday) /
-            (1000 * 60 * 60 * 24)
-          );
-
-
-        if (diff >= 0 && diff < 7) {
-
-          dailyMinutes[diff] +=
-            Number(session.actual_minutes || 0);
-
+      let selectedWeek = null;
+      const renderWeekly = async () => {
+        const data = await fetchJSON('/api/progress/weekly' + (selectedWeek ? `?week=${encodeURIComponent(selectedWeek)}` : ''));
+        if (!data || !data.success) throw new Error(data?.error || 'Could not load the weekly report');
+        const week = data.week;
+        selectedWeek = week.start;
+        document.getElementById('weekRange').textContent = `${week.start} – ${week.end}`;
+        document.getElementById('progTasks').textContent = `${week.completed_sessions} / ${week.due_sessions}`;
+        document.getElementById('progStudied').textContent = `${Math.floor(week.studied_minutes / 60)}h ${week.studied_minutes % 60}m`;
+        document.getElementById('progCompletion').textContent = String(week.tasks_finished);
+        document.getElementById('progDueSoon').textContent = String(week.due_soon);
+        const max = Math.max(1, ...week.daily.flatMap(d => [d.planned_minutes, d.studied_minutes]));
+        const chart = document.getElementById('weeklyChart');
+        chart.replaceChildren();
+        for (const d of week.daily) {
+          const day = document.createElement('div');
+          day.className = 'flex-1 flex flex-col items-center justify-end gap-1 h-full text-xs text-slate-600';
+          const bars = document.createElement('div');
+          bars.className = 'flex items-end gap-1 h-28';
+          for (const [value, color] of [[d.planned_minutes, 'bg-blue-300'], [d.studied_minutes, 'bg-emerald-500']]) {
+            const bar = document.createElement('div');
+            bar.className = `w-3 rounded-t ${color}`;
+            bar.style.height = `${Math.max(value ? 4 : 1, value / max * 100)}px`;
+            bar.title = `${value} minutes`;
+            bars.appendChild(bar);
+          }
+          const label = document.createElement('span');
+          label.textContent = new Date(`${d.date}T12:00:00Z`).toLocaleDateString('en-US', {weekday:'short',timeZone:'UTC'});
+          day.append(bars, label);
+          chart.appendChild(day);
         }
-
-      });
-
-
-      console.log('Daily study minutes:', dailyMinutes);
-
-
-      // ==========================================
-      // 5. FIND HIGHEST DAY
-      // ==========================================
-
-      const maxMinutes = Math.max(...dailyMinutes, 1);
-
-
-      // ==========================================
-      // 6. GENERATE THE BARS
-      // ==========================================
-
-      chart.innerHTML = '';
-
-      days.forEach((day, index) => {
-
-        const minutes = dailyMinutes[index];
-
-        const hours = minutes / 60;
-
-        // Height percentage
-
-        const barHeight =
-  minutes > 0
-    ? Math.max((minutes / maxMinutes) * 120, 20)
-    : 4;
-
-
-        // Display format
-
-        let displayTime;
-
-        if (minutes === 0) {
-          displayTime = '0m';
-        } else if (minutes < 60) {
-          displayTime = `${minutes}m`;
-        } else {
-          displayTime = `${hours.toFixed(1)}h`;
+        const sessionBox = document.getElementById('weeklySessions');
+        sessionBox.replaceChildren();
+        const heading = document.createElement('h2');
+        heading.className = 'font-bold text-slate-900 mb-2';
+        heading.textContent = 'Scheduled sessions';
+        sessionBox.appendChild(heading);
+        if (!week.sessions.length) sessionBox.append('No sessions scheduled this week.');
+        for (const session of week.sessions) {
+          const line = document.createElement('p');
+          line.className = 'py-1 border-t border-slate-100';
+          line.textContent = `${session.date} ${session.start_time}–${session.end_time} · ${session.completed ? 'Completed' : session.due ? 'Missed' : 'Upcoming'} · ${session.tasks.join(', ')}`;
+          sessionBox.appendChild(line);
         }
-
-
-        // Create bar
-
-        const dayContainer = document.createElement('div');
-
-        dayContainer.className =
-          'flex-1 flex flex-col items-center gap-2 group';
-
-
-        dayContainer.innerHTML = `
-          <div class="text-[10px] font-bold text-slate-400 group-hover:text-blue-600">
-            ${displayTime}
-          </div>
-
-          <div
-            class="w-full max-w-[36px] bg-blue-200 hover:bg-blue-600 rounded-t-lg transition-all"
-            style="height: ${barHeight}px;"
-          ></div>
-
-          <span class="text-xs font-bold text-slate-500">
-            ${day.short}
-          </span>
-        `;
-
-
-        chart.appendChild(dayContainer);
-
+        const courseBox = document.getElementById('weeklyCourses');
+        courseBox.replaceChildren();
+        const courseHeading = document.createElement('h2');
+        courseHeading.className = 'font-bold text-slate-900 mb-2';
+        courseHeading.textContent = 'Study by course this week';
+        courseBox.appendChild(courseHeading);
+        if (!week.courses.length) courseBox.append('No study time logged this week.');
+        for (const course of week.courses) {
+          const line = document.createElement('p');
+          line.textContent = `${course.name}: ${course.studied_minutes} minutes`;
+          courseBox.appendChild(line);
+        }
+      };
+      document.getElementById('previousWeek').addEventListener('click', () => {
+        const day = new Date(`${selectedWeek}T00:00:00Z`);
+        day.setUTCDate(day.getUTCDate() - 7);
+        selectedWeek = day.toISOString().slice(0, 10);
+        renderWeekly().catch(console.error);
       });
-
+      document.getElementById('nextWeek').addEventListener('click', () => {
+        const day = new Date(`${selectedWeek}T00:00:00Z`);
+        day.setUTCDate(day.getUTCDate() + 7);
+        selectedWeek = day.toISOString().slice(0, 10);
+        renderWeekly().catch(console.error);
+      });
+      await renderWeekly();
 
       console.log('Progress and weekly chart updated successfully.');
 

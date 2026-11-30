@@ -159,7 +159,7 @@ router.post('/', async (req, res) => {
                     let sessionStatus = null;
                     if (schedule_id) {
                         await db.prepare(`
-                            UPDATE schedules SET completed = 1 WHERE id = ? AND task_id = ?
+                            UPDATE schedules SET completed = 1, completed_at = COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) WHERE id = ? AND task_id = ?
                         `).run(Number(schedule_id), cppTaskId);
                         sessionStatus = await refreshTaskStatusFromSessions(cppTaskId);
                     }
@@ -167,9 +167,9 @@ router.post('/', async (req, res) => {
                     if (sessionStatus === null) {
                         await db.prepare(`
                             UPDATE tasks
-                            SET status = ?
+                            SET status = ?, completed_at = CASE WHEN ? = 'Completed' THEN COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ELSE NULL END
                             WHERE id = ? AND status != 'Completed'
-                        `).run(cppCompleted ? 'Completed' : 'In Progress', cppTaskId);
+                        `).run(cppCompleted ? 'Completed' : 'In Progress', cppCompleted ? 'Completed' : 'In Progress', cppTaskId);
                     }
 
                     const newSession = await db.prepare(`

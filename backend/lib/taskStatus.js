@@ -26,7 +26,7 @@ async function refreshTaskStatusFromSessions(taskId) {
         status = done > 0 || Number(logged && logged.n) > 0 ? 'In Progress' : 'Not Started';
     }
 
-    await db.prepare(`UPDATE tasks SET status = ? WHERE id = ?`).run(status, taskId);
+    await db.prepare(`UPDATE tasks SET status = ?, completed_at = CASE WHEN ? = 'Completed' THEN COALESCE(completed_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ELSE NULL END WHERE id = ?`).run(status, status, taskId);
     return status;
 }
 

@@ -107,6 +107,12 @@ router.post('/generate', generateLimiter, async (req, res) => {
         const { slots, dateByDayIndex } = buildSlotsAndDateMap(preferences, clock);
 
         if (tasks.length === 0) {
+            await db.prepare(`
+                DELETE FROM schedules WHERE task_id IN (
+                    SELECT t.id FROM tasks t JOIN sections s ON s.id = t.section_id
+                    JOIN courses c ON c.id = s.course_id WHERE c.user_id = ?
+                )
+            `).run(userId);
             return res.json({ success: true, message: 'No pending tasks to schedule.', schedule: [], warnings: [] });
         }
 
