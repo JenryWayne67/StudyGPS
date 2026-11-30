@@ -144,12 +144,42 @@ test('an evening with a 5-minute break packs full hours until the daily target',
     assert.equal(monday[2].start_minutes - monday[1].end_minutes, 5);
 });
 
-test('work due within 3 days goes before more important work due later', async () => {
+test('the nearer deadline wins even outside the old three-day urgency window', async () => {
     const later = task({ title: 'Big project', priority: 100, deadline: '2026-12-25' });
-    const urgent = task({ title: 'Quiz prep', priority: 1, deadline: '2026-12-01' });
+    const urgent = task({ title: 'Quiz prep', priority: 1, deadline: '2026-12-06' });
     const { sessions } = await schedule([later, urgent]);
     const first = [...sessions].sort((a, b) => order(a) - order(b))[0];
     assert.equal(first.task_id, urgent.id);
+});
+
+test('a closer PDF deadline overrides upload order within one course', async () => {
+    const later = task({ title: 'Older PDF', material_id: 1, course_id: 1,
+        start_page: 1, end_page: 10, deadline: '2026-12-20' });
+    const sooner = task({ title: 'Newer PDF', material_id: 2, course_id: 1,
+        start_page: 1, end_page: 10, deadline: '2026-12-06' });
+    const { sessions } = await schedule([later, sooner]);
+    const first = [...sessions].sort((a, b) => order(a) - order(b))[0];
+    assert.equal(first.task_id, sooner.id);
+});
+
+test('work is never scheduled on or after its date-only deadline', async () => {
+    const prefs = { ...PREFS, study_days: 'Monday,Tuesday', preferred_start: '18:00',
+        preferred_end: '19:00', session_length: 50, break_length: 10 };
+    const dueTomorrow = task({ title: 'Due Tuesday', estimated_minutes: 100, deadline: '2026-12-01' });
+    const { sessions, warnings, deadlineShortfallMinutes } = await schedule([dueTomorrow], prefs);
+    assert.ok(sessions.every(s => s.day_index < 1));
+    assert.equal(sessions.length, 1);
+    assert.equal(deadlineShortfallMinutes, 50);
+    assert.match(warnings.join(' '), /before its deadline/);
+});
+
+test('an overnight session cannot cross into its deadline date', async () => {
+    const prefs = { ...PREFS, study_days: 'Monday', preferred_start: '23:30',
+        preferred_end: '02:00', session_length: 60 };
+    const dueTomorrow = task({ title: 'Due Tuesday', estimated_minutes: 60, deadline: '2026-12-01' });
+    const { sessions, deadlineShortfallMinutes } = await schedule([dueTomorrow], prefs);
+    assert.equal(sessions.length, 0);
+    assert.equal(deadlineShortfallMinutes, 60);
 });
 
 test('two courses take turns instead of one finishing first', async () => {
@@ -199,11 +229,13 @@ test('the daily limit holds even with lots of work', async () => {
 
 test('work that does not fit is reported as a warning, not dropped silently', async () => {
     const prefs = { ...PREFS, study_days: 'Monday', preferred_start: '18:30', preferred_end: '19:30' };
-    const tasks = Array.from({ length: 6 }, (_, i) => task({ title: `Chapter ${i}`, estimated_minutes: 50 }));
-    const { sessions, warnings } = await schedule(tasks, prefs);
-    assert.equal(distinctSessions(sessions).length, 2); // one Monday each week
-    assert.equal(warnings.length, 4);
-    assert.match(warnings[0], /Could not find room for a 50-minute session/);
+    const tasks = Array.from({ length: 20 }, (_, i) => task({ title: `Chapter ${i}`, estimated_minutes: 50 }));
+    const { slots } = buildSlotsAndDateMap(prefs, { today: MONDAY, nowMinutes: 0 });
+    const { sessions, warnings, unscheduledMinutes } = await schedule(tasks, prefs);
+    assert.equal(distinctSessions(sessions).length, slots.length); // one session per Monday in the planning window
+    assert.equal(warnings.length, tasks.length - slots.length);
+    assert.equal(unscheduledMinutes, 50 * (tasks.length - slots.length));
+    assert.match(warnings[0], /Could not fit a 50-minute session/);
 });
 
 test('a title containing "|" or a line break is still scheduled', async () => {

@@ -716,6 +716,7 @@
     // Optional deadline for a whole PDF (e.g. "due before the midterm").
     // An empty value clears it - the input's own onchange fires either way.
     async function updateMaterialDeadline(materialId, value) {
+      let deadlineSaved = false;
       try {
         const res = await fetch(`/api/materials/${materialId}/deadline`, {
           method: 'PATCH',
@@ -723,13 +724,30 @@
           body: JSON.stringify({ deadline: value || null })
         });
         const data = await res.json();
-        if (!data.success) throw new Error(data.error || 'Failed to update deadline');
+        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update deadline');
 
         const mat = currentCourseMaterials.find(m => m.id === materialId);
         if (mat) mat.deadline = data.deadline;
+        deadlineSaved = true;
+
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+        const scheduleRes = await fetch('/api/schedule/generate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ today, now_minutes: now.getHours() * 60 + now.getMinutes() })
+        });
+        const schedule = await scheduleRes.json();
+        if (!scheduleRes.ok || !schedule.success) throw new Error(schedule.error || 'Could not recalculate the schedule.');
+        if (schedule.deadline_shortfall_minutes > 0) {
+          alert(`Deadline risk: ${schedule.deadline_shortfall_minutes} study minutes could not fit before their due dates.\n\n` +
+            (schedule.warnings || []).slice(0, 3).join('\n'));
+        } else if (schedule.warnings?.length) {
+          alert(`Schedule updated, but some work could not fit:\n\n${schedule.warnings.slice(0, 3).join('\n')}`);
+        }
       } catch (error) {
         console.error('Failed to update material deadline:', error);
-        alert(`Couldn't update deadline: ${error.message}`);
+        alert(`${deadlineSaved ? 'Deadline saved, but the schedule could not update' : 'Could not save deadline'}: ${error.message}`);
       }
     }
 

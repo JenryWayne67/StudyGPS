@@ -18,6 +18,7 @@ const {
     parseDaySchedule,
     timeToMinutes,
     minutesToTime,
+    formatDate,
     readClock,
     buildSlotsAndDateMap,
     runScheduler,
@@ -145,20 +146,58 @@ router.post('/generate', generateLimiter, async (req, res) => {
         }
         const clock = readClock(req.body);
         const { slots, dateByDayIndex } = buildSlotsAndDateMap(preferences, clock);
-        const existing = await db.prepare(`SELECT sch.id, sch.task_id, sch.date, sch.start_time, sch.end_time, sch.start_page, sch.end_page, sch.completed, sch.fixed
+        const existing = await db.prepare(`SELECT sch.id, sch.task_id, sch.date, sch.start_time, sch.end_time, sch.start_page, sch.end_page, sch.completed, sch.fixed, t.status AS task_status
             FROM schedules sch JOIN tasks t ON t.id = sch.task_id JOIN sections s ON s.id = t.section_id
             JOIN courses c ON c.id = s.course_id WHERE c.user_id = ?`).all(userId);
         const today = clock.today.getFullYear() + '-' + String(clock.today.getMonth() + 1).padStart(2, '0') + '-' + String(clock.today.getDate()).padStart(2, '0');
-        const keep = existing.filter(r => isHeldSession(r, today, clock.nowMinutes));
+        const releaseIds = req.body && req.body.release_ids;
+        const release = new Set(Array.isArray(releaseIds) ? releaseIds.map(Number) : []);
+        if (releaseIds !== undefined && (!Array.isArray(releaseIds) || !release.size ||
+            release.size !== releaseIds.length || [...release].some(id => !Number.isInteger(id) || id <= 0))) {
+            return res.status(400).json({ success: false, error: 'Choose one complete pinned session to replan.' });
+        }
+        if (release.size) {
+            const selected = existing.filter(r => release.has(Number(r.id)));
+            if (selected.length !== release.size || selected.some(r => !r.fixed || r.completed || r.task_status === 'Completed' ||
+                r.date < today || (r.date === today && timeToMinutes(r.start_time) <= clock.nowMinutes))) {
+                return res.status(409).json({ success: false, error: 'Only a future pinned session can be replanned.' });
+            }
+            for (const row of selected) {
+                if (existing.some(other => other.date === row.date && other.start_time === row.start_time &&
+                    other.end_time === row.end_time && !release.has(Number(other.id)))) {
+                    return res.status(400).json({ success: false, error: 'Select the whole pinned session.' });
+                }
+            }
+        }
+        const keep = existing.filter(r => !release.has(Number(r.id)) && isHeldSession(r, today, clock.nowMinutes));
         const reflowChanges = planReflow(keep, preferences, clock);
         const reflowById = new Map(reflowChanges.flatMap(change => change.ids.map(id => [id, change])));
         const adjustedKeep = keep.map(row => ({ ...row, ...(reflowById.get(row.id) || {}) }));
         const futureHeld = adjustedKeep.filter(r => r.date > today || (r.date === today && timeToMinutes(r.start_time) > clock.nowMinutes));
         const toGenerate = tasks.map(t => remainingTask(t, keep)).filter(Boolean);
         const freeSlots = slotsAroundHeld(slots, futureHeld, dateByDayIndex, preferences.break_length);
-        const { sessions, warnings } = toGenerate.length
+        const { sessions, warnings, unscheduledMinutes, deadlineShortfallMinutes } = toGenerate.length
             ? await runScheduler({ preferences, tasks: toGenerate, slots: freeSlots, today: clock.today })
-            : { sessions: [], warnings: [] };
+            : { sessions: [], warnings: [], unscheduledMinutes: 0, deadlineShortfallMinutes: 0 };
+        const taskById = new Map(tasks.map(task => [Number(task.id), task]));
+        const lateHeld = new Map();
+        for (const row of adjustedKeep) {
+            const task = taskById.get(Number(row.task_id));
+            if (!task?.deadline || row.completed) continue;
+            const due = String(task.deadline).slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) continue;
+            const previous = new Date(`${due}T00:00:00`);
+            previous.setDate(previous.getDate() - 1);
+            const crossesDueDate = row.date === formatDate(previous) && timeToMinutes(row.end_time) > 1440;
+            if (row.date >= due || crossesDueDate) {
+                lateHeld.set(`${row.task_id}|${row.date}|${row.start_time}|${row.end_time}`, { row, task });
+            }
+        }
+        let heldDeadlineRiskMinutes = 0;
+        for (const { row, task } of lateHeld.values()) {
+            heldDeadlineRiskMinutes += timeToMinutes(row.end_time) - timeToMinutes(row.start_time);
+            warnings.push(`Pinned or already-started session for ${task.title} is on or after its deadline.`);
+        }
 
         const replace = db.transaction(async (tx) => {
             if (settingsRequested) {
@@ -217,7 +256,9 @@ router.post('/generate', generateLimiter, async (req, res) => {
             message: 'Schedule generated by the C++ scheduling engine',
             schedule: [...adjustedKeep, ...schedule],
             preferences,
-            warnings
+            warnings,
+            unscheduled_minutes: unscheduledMinutes,
+            deadline_shortfall_minutes: deadlineShortfallMinutes + heldDeadlineRiskMinutes
         });
     } catch (error) {
         if (error.message && /fixed session|remaining sessions/i.test(error.message)) {
@@ -243,10 +284,12 @@ router.get('/', async (req, res) => {
                 sch.date,
                 sch.start_time,
                 sch.end_time,
+                sch.completed,
                 sch.fixed,
                 sch.start_page,
                 sch.end_page,
                 s.title,
+                s.minutes_customized,
                 s.material_id,
                 m.filename AS material_name,
                 c.id AS course_id,
@@ -254,7 +297,8 @@ router.get('/', async (req, res) => {
                 c.icon AS course_icon,
                 c.color AS course_color,
                 t.status AS task_status,
-                t.priority
+                t.priority,
+                COALESCE(t.deadline, m.deadline) AS deadline
             FROM schedules sch
             JOIN tasks t ON t.id = sch.task_id
             JOIN sections s ON s.id = t.section_id

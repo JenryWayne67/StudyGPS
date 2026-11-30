@@ -7,7 +7,8 @@
 
 const { runEngine, engineField } = require('./runEngine');
 
-const DAYS_TO_PLAN = 14; // how far ahead to open up study slots
+const DAYS_TO_PLAN = 90; // cover ordinary term deadlines while bounding engine work
+const NO_DEADLINE_DAYS = 10000;
 
 function parseDaySchedule(raw) {
     if (!raw) return {};
@@ -218,12 +219,12 @@ function buildSlotsAndDateMap(preferences, clock) {
 }
 
 function daysUntil(deadline, today) {
-    if (!deadline) return 30; // no deadline set - treat as not urgent
+    if (!deadline) return NO_DEADLINE_DAYS;
     // "YYYY-MM-DD" as a local calendar date (new Date("2026-09-14") would be
     // midnight UTC, a day off in some time zones).
     const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(deadline));
     const due = match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : new Date(deadline);
-    if (Number.isNaN(due.getTime())) return 30;
+    if (Number.isNaN(due.getTime())) return NO_DEADLINE_DAYS;
     const diffMs = due.getTime() - today.getTime();
     return Math.round(diffMs / (1000 * 60 * 60 * 24)); // may be negative if overdue
 }
@@ -233,7 +234,7 @@ function daysUntil(deadline, today) {
 // convention as runSectionTaskManager() in materials.js.
 async function runScheduler({ preferences, tasks, slots, today }) {
     const lines = [];
-    lines.push(['CONFIG', preferences.session_length, preferences.break_length, preferences.max_daily_minutes].join('|'));
+    lines.push(['CONFIG', preferences.session_length, preferences.break_length, preferences.max_daily_minutes, DAYS_TO_PLAN].join('|'));
 
     for (const task of tasks) {
         lines.push([
@@ -270,6 +271,8 @@ async function runScheduler({ preferences, tasks, slots, today }) {
 
     const sessions = [];
     const warnings = [];
+    let unscheduledMinutes = 0;
+    let deadlineShortfallMinutes = 0;
     const sessionRe = /task_id=(\S+)\s+day_index=(-?\d+)\s+day_label=(\S+)\s+start_minutes=(\d+)\s+end_minutes=(\d+)\s+start_page=(-?\d+)\s+end_page=(-?\d+)\s+part=(\d+)\s+total_parts=(\d+)/;
     const warningRe = /^warning=(.*)$/;
 
@@ -294,9 +297,11 @@ async function runScheduler({ preferences, tasks, slots, today }) {
         }
         const w = line.match(warningRe);
         if (w) warnings.push(w[1]);
+        if (line.startsWith('unscheduled_minutes=')) unscheduledMinutes = Number(line.slice(20)) || 0;
+        if (line.startsWith('deadline_shortfall_minutes=')) deadlineShortfallMinutes = Number(line.slice(27)) || 0;
     }
 
-    return { sessions, warnings };
+    return { sessions, warnings, unscheduledMinutes, deadlineShortfallMinutes };
 }
 
 function sessionDurationMinutes(row) {
