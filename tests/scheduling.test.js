@@ -37,27 +37,48 @@ test('times convert both ways, including past midnight', () => {
     assert.equal(minutesToTime(1510), '25:10'); // 1:10 AM of the same study night
 });
 
-test('a window spanning dinner is split around 6:00-7:30 PM', () => {
-    assert.deepEqual(splitAroundLongBreak(at('14:30'), at('22:00')), [
+test('a weekend window spanning dinner is split around 6:00-7:30 PM', () => {
+    assert.deepEqual(splitAroundLongBreak(at('14:30'), at('22:00'), 'Saturday'), [
         { startMinutes: at('14:30'), endMinutes: at('18:00') },
         { startMinutes: at('19:30'), endMinutes: at('22:00') }
     ]);
 });
 
+test('a weekend window spanning lunch is split around 12:00-1:30 PM', () => {
+    assert.deepEqual(splitAroundLongBreak(at('09:00'), at('17:00'), 'Sunday'), [
+        { startMinutes: at('09:00'), endMinutes: at('12:00') },
+        { startMinutes: at('13:30'), endMinutes: at('17:00') }
+    ]);
+});
+
+test('a weekend window spanning lunch and dinner is split around both', () => {
+    assert.deepEqual(splitAroundLongBreak(at('09:00'), at('22:00'), 'Saturday'), [
+        { startMinutes: at('09:00'), endMinutes: at('12:00') },
+        { startMinutes: at('13:30'), endMinutes: at('18:00') },
+        { startMinutes: at('19:30'), endMinutes: at('22:00') }
+    ]);
+});
+
+test('a weekday window spanning lunch and dinner is left whole', () => {
+    assert.deepEqual(splitAroundLongBreak(at('09:00'), at('22:00'), 'Tuesday'), [
+        { startMinutes: at('09:00'), endMinutes: at('22:00') }
+    ]);
+});
+
 test('a window starting after dinner is left whole', () => {
-    assert.deepEqual(splitAroundLongBreak(at('18:30'), at('22:00')), [
+    assert.deepEqual(splitAroundLongBreak(at('18:30'), at('22:00'), 'Saturday'), [
         { startMinutes: at('18:30'), endMinutes: at('22:00') }
     ]);
 });
 
 test('a 3-hour evening window starting at dinner is left whole', () => {
-    assert.deepEqual(splitAroundLongBreak(at('18:00'), at('21:00')), [
+    assert.deepEqual(splitAroundLongBreak(at('18:00'), at('21:00'), 'Sunday'), [
         { startMinutes: at('18:00'), endMinutes: at('21:00') }
     ]);
 });
 
 test('a dinner split leaving only slivers keeps the original window', () => {
-    assert.deepEqual(splitAroundLongBreak(at('17:50'), at('19:40')), [
+    assert.deepEqual(splitAroundLongBreak(at('17:50'), at('19:40'), 'Saturday'), [
         { startMinutes: at('17:50'), endMinutes: at('19:40') }
     ]);
 });
@@ -83,6 +104,34 @@ test("today's slot starts no earlier than now, rounded up to 5 minutes", () => {
 test('a window already over today leaves no slot today', () => {
     const { slots } = buildSlotsAndDateMap(prefs(), { today: MONDAY, nowMinutes: at('22:30') });
     assert.equal(slots.some((s) => s.dayIndex === 0), false);
+});
+
+test('weekday slots stay packed even when the window covers lunch and dinner', () => {
+    const { slots } = buildSlotsAndDateMap(
+        prefs({
+            study_days: 'Tuesday',
+            day_schedule: { Tuesday: { start: '09:00', end: '22:00' } }
+        }),
+        { today: MONDAY, nowMinutes: 0 }
+    );
+    const tuesday = slots.filter((s) => s.dayIndex === 1);
+    assert.deepEqual(tuesday.map((s) => [s.startMinutes, s.endMinutes]), [[at('09:00'), at('22:00')]]);
+});
+
+test('weekend slots leave lunch and dinner when the window spans both', () => {
+    const { slots } = buildSlotsAndDateMap(
+        prefs({
+            study_days: 'Saturday',
+            day_schedule: { Saturday: { start: '09:00', end: '22:00' } }
+        }),
+        { today: MONDAY, nowMinutes: 0 }
+    );
+    const saturday = slots.filter((s) => s.dayLabel === 'Saturday' && s.dayIndex === 5);
+    assert.deepEqual(saturday.map((s) => [s.startMinutes, s.endMinutes]), [
+        [at('09:00'), at('12:00')],
+        [at('13:30'), at('18:00')],
+        [at('19:30'), at('22:00')]
+    ]);
 });
 
 test('per-day hours override the default window', () => {
