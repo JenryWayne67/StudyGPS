@@ -229,10 +229,12 @@ test('the daily limit holds even with lots of work', async () => {
 
 test('work that does not fit is reported as a warning, not dropped silently', async () => {
     const prefs = { ...PREFS, study_days: 'Monday', preferred_start: '18:30', preferred_end: '19:30' };
-    const tasks = Array.from({ length: 6 }, (_, i) => task({ title: `Chapter ${i}`, estimated_minutes: 50 }));
-    const { sessions, warnings } = await schedule(tasks, prefs);
-    assert.equal(distinctSessions(sessions).length, 2); // one Monday each week
-    assert.equal(warnings.length, 4);
+    const tasks = Array.from({ length: 20 }, (_, i) => task({ title: `Chapter ${i}`, estimated_minutes: 50 }));
+    const { slots } = buildSlotsAndDateMap(prefs, { today: MONDAY, nowMinutes: 0 });
+    const { sessions, warnings, unscheduledMinutes } = await schedule(tasks, prefs);
+    assert.equal(distinctSessions(sessions).length, slots.length); // one session per Monday in the planning window
+    assert.equal(warnings.length, tasks.length - slots.length);
+    assert.equal(unscheduledMinutes, 50 * (tasks.length - slots.length));
     assert.match(warnings[0], /Could not fit a 50-minute session/);
 });
 
