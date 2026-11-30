@@ -181,7 +181,7 @@ router.post('/generate', generateLimiter, async (req, res) => {
             : { sessions: [], warnings: [], unscheduledMinutes: 0, deadlineShortfallMinutes: 0 };
         const taskById = new Map(tasks.map(task => [Number(task.id), task]));
         const lateHeld = new Map();
-        for (const row of keep) {
+        for (const row of adjustedKeep) {
             const task = taskById.get(Number(row.task_id));
             if (!task?.deadline || row.completed) continue;
             const due = String(task.deadline).slice(0, 10);
@@ -289,6 +289,7 @@ router.get('/', async (req, res) => {
                 sch.start_page,
                 sch.end_page,
                 s.title,
+                s.minutes_customized,
                 s.material_id,
                 m.filename AS material_name,
                 c.id AS course_id,
