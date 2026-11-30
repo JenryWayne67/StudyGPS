@@ -20,7 +20,9 @@ const {
     minutesToTime,
     readClock,
     buildSlotsAndDateMap,
-    runScheduler
+    runScheduler,
+    isHeldSession,
+    remainingTask
 } = require('../lib/scheduling');
 
 const router = express.Router();
@@ -143,18 +145,16 @@ router.post('/generate', generateLimiter, async (req, res) => {
         }
         const clock = readClock(req.body);
         const { slots, dateByDayIndex } = buildSlotsAndDateMap(preferences, clock);
-        const existing = await db.prepare(`SELECT sch.id, sch.task_id, sch.date, sch.start_time, sch.end_time, sch.completed, sch.fixed
+        const existing = await db.prepare(`SELECT sch.id, sch.task_id, sch.date, sch.start_time, sch.end_time, sch.start_page, sch.end_page, sch.completed, sch.fixed
             FROM schedules sch JOIN tasks t ON t.id = sch.task_id JOIN sections s ON s.id = t.section_id
             JOIN courses c ON c.id = s.course_id WHERE c.user_id = ?`).all(userId);
         const today = clock.today.getFullYear() + '-' + String(clock.today.getMonth() + 1).padStart(2, '0') + '-' + String(clock.today.getDate()).padStart(2, '0');
-        const anchoredTaskIds = new Set(existing.filter(r => r.completed || r.fixed || r.date < today ||
-            (r.date === today && timeToMinutes(r.start_time) <= clock.nowMinutes)).map(r => r.task_id));
-        const keep = existing.filter(r => anchoredTaskIds.has(r.task_id));
+        const keep = existing.filter(r => isHeldSession(r, today, clock.nowMinutes));
         const reflowChanges = planReflow(keep, preferences, clock);
         const reflowById = new Map(reflowChanges.flatMap(change => change.ids.map(id => [id, change])));
         const adjustedKeep = keep.map(row => ({ ...row, ...(reflowById.get(row.id) || {}) }));
         const futureHeld = adjustedKeep.filter(r => r.date > today || (r.date === today && timeToMinutes(r.start_time) > clock.nowMinutes));
-        const toGenerate = tasks.filter(t => !anchoredTaskIds.has(t.id));
+        const toGenerate = tasks.map(t => remainingTask(t, keep)).filter(Boolean);
         const freeSlots = slotsAroundHeld(slots, futureHeld, dateByDayIndex, preferences.break_length);
         const { sessions, warnings } = toGenerate.length
             ? await runScheduler({ preferences, tasks: toGenerate, slots: freeSlots, today: clock.today })
@@ -176,9 +176,11 @@ router.post('/generate', generateLimiter, async (req, res) => {
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(userId, ...args);
                 }
             }
-            // Keep past/completed/fixed work and every block belonging to a
-            // task with an anchor. Rebuild only fully flexible task plans.
-            const replaceIds = existing.filter(r => !anchoredTaskIds.has(r.task_id)).map(r => r.id);
+            // Keep past/completed/fixed blocks; rebuild the rest at the
+            // current session length so a 60-minute setting is not stuck
+            // showing old 50-minute leftovers of the same task.
+            const keepIds = new Set(keep.map(r => r.id));
+            const replaceIds = existing.filter(r => !keepIds.has(r.id)).map(r => r.id);
             if (replaceIds.length) await tx.prepare(`DELETE FROM schedules WHERE id IN (${replaceIds.map(() => '?').join(',')})`).run(...replaceIds);
             for (const change of reflowChanges) {
                 for (const id of change.ids) {

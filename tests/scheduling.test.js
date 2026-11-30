@@ -10,7 +10,8 @@ const {
     daysUntil,
     readClock,
     timeToMinutes,
-    minutesToTime
+    minutesToTime,
+    remainingTask
 } = require('../backend/lib/scheduling');
 
 const MONDAY = new Date(2026, 10, 30);
@@ -152,6 +153,15 @@ test('days until a deadline count calendar days from today', () => {
     assert.equal(daysUntil('2026-12-03T23:59:00Z', MONDAY), 3);
     assert.equal(daysUntil('2026-11-28', MONDAY), -2); // overdue
     assert.equal(daysUntil('not a date', MONDAY), 30);
+});
+
+test('remaining work drops held minutes and continues a PDF after the last held page', () => {
+    const task = { id: 4, estimated_minutes: 150, start_page: 1, end_page: 30 };
+    const held = [{ task_id: 4, start_time: '18:30', end_time: '19:20', start_page: 1, end_page: 10 }];
+    assert.deepEqual(remainingTask(task, held), { id: 4, estimated_minutes: 100, start_page: 11, end_page: 30 });
+    assert.equal(remainingTask({ id: 5, estimated_minutes: 50 }, [
+        { task_id: 5, start_time: '18:30', end_time: '19:20' }
+    ]), null);
 });
 
 test("the browser's date and time are used when valid", () => {

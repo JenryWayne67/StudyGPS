@@ -241,9 +241,8 @@ async function runScheduler({ preferences, tasks, slots, today }) {
             task.material_id != null ? task.material_id : '',
             // 1 = the user set this duration themselves, so the engine keeps
             // it exact (full sessions + a shorter last one) instead of
-            // rounding to whole sessions. Custom tasks (no material) always
-            // count, including ones created before minutes_customized existed.
-            (task.minutes_customized || task.material_id == null) ? 1 : 0,
+            // using the account session length as the block size.
+            task.minutes_customized ? 1 : 0,
             // A course's PDFs are scheduled one after another, in upload
             // order - one lecture file finished before the next starts.
             task.course_id != null ? task.course_id : ''
@@ -288,6 +287,37 @@ async function runScheduler({ preferences, tasks, slots, today }) {
     return { sessions, warnings };
 }
 
+function sessionDurationMinutes(row) {
+    return Math.max(0, timeToMinutes(row.end_time) - timeToMinutes(row.start_time));
+}
+
+function isHeldSession(row, today, nowMinutes) {
+    return !!(row.completed || row.fixed || row.date < today ||
+        (row.date === today && timeToMinutes(row.start_time) <= nowMinutes));
+}
+
+// Work still to place after keeping past/completed/fixed sessions: leftover
+// minutes, and leftover pages after the last held page of a PDF.
+function remainingTask(task, heldRows) {
+    const held = heldRows.filter((row) => Number(row.task_id) === Number(task.id));
+    if (!held.length) return task;
+    const remainingMinutes = Math.max(0, (task.estimated_minutes || 0) -
+        held.reduce((n, row) => n + sessionDurationMinutes(row), 0));
+    const hasPages = task.start_page != null && task.end_page != null &&
+        Number(task.start_page) >= 0 && Number(task.end_page) >= Number(task.start_page);
+    if (hasPages) {
+        const maxEnd = held.reduce((max, row) => {
+            const end = Number(row.end_page);
+            return Number.isFinite(end) && end >= 0 ? Math.max(max, end) : max;
+        }, Number(task.start_page) - 1);
+        const start = maxEnd + 1;
+        if (start > Number(task.end_page) || remainingMinutes <= 0) return null;
+        return { ...task, start_page: start, estimated_minutes: remainingMinutes };
+    }
+    if (remainingMinutes <= 0) return null;
+    return { ...task, estimated_minutes: remainingMinutes };
+}
+
 module.exports = {
     DAYS_TO_PLAN,
     LONG_BREAK_START_MINUTES,
@@ -303,5 +333,7 @@ module.exports = {
     splitAroundLongBreak,
     buildSlotsAndDateMap,
     daysUntil,
-    runScheduler
+    runScheduler,
+    isHeldSession,
+    remainingTask
 };
